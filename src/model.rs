@@ -1,0 +1,922 @@
+//! Layout model: slots (exported displays) placed on monitors, roles, auto layout, warnings,
+//! import from DCS files, configuration export/import. Coordinates = Windows desktop pixels,
+//! the primary monitor is at (0,0) like in DCS.
+
+use crate::dcs::{Module, Rect, SetupFile};
+use crate::platform::Monitor;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Slot {
+    pub id: u32,
+    pub names: Vec<String>,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub lock: bool,
+    pub aspect: f32,
+    pub enabled: bool,
+    pub center: bool,
+    /// black frame inside the slot, per side: left, top, right, bottom (px)
+    #[serde(default)]
+    pub margin: [f32; 4],
+}
+
+impl Slot {
+    /// Where DCS draws the picture: the slot minus its black frame; with a locked shape the
+    /// picture keeps its aspect and is centred (the rest stays black).
+    pub fn image(&self) -> (f32, f32, f32, f32) {
+        let [ml, mt, mr, mb] = self.margin;
+        let (x, y) = (self.x + ml, self.y + mt);
+        let w = (self.w - ml - mr).max(10.0);
+        let h = (self.h - mt - mb).max(10.0);
+        if !self.lock || self.center {
+            return (x, y, w, h);
+        }
+        let iw = w.min(h * self.aspect);
+        let ih = iw / self.aspect;
+        ((x + (w - iw) / 2.0).round(), (y + (h - ih) / 2.0).round(), iw.round(), ih.round())
+    }
+    pub fn rect(&self) -> (f32, f32, f32, f32) {
+        (self.x, self.y, self.w, self.h)
+    }
+    pub fn role(&self) -> Role {
+        if self.center {
+            return Role::Main;
+        }
+        self.names.iter().map(|n| role_of(n)).find(|r| *r != Role::Other).unwrap_or(Role::Other)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Layout {
+    pub name: String,
+    pub filename: String,
+    pub aircraft: BTreeMap<String, bool>, // module id -> used (missing = used)
+    pub slots: Vec<Slot>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout { name: "Cockpit + exports".into(), filename: "DDM_cockpit".into(), aircraft: BTreeMap::new(), slots: vec![] }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Main,
+    Left,
+    Right,
+    Center,
+    Other,
+}
+
+/// Role from `_`-separated tokens (never substrings: BRIGHTNESS is not "right").
+pub fn role_of(name: &str) -> Role {
+    let u = name.to_uppercase();
+    match u.as_str() {
+        "F14_VDI" | "SHKVAL" | "A4E_RADAR" | "MFDL" | "F4E_DSCG_PILOT" => return Role::Left,
+        "F14_HSD" | "ABRIS" | "MFDR" | "F4E_DSCG_WSO" => return Role::Right,
+        "AMPCD" | "CENTER_MFCD" => return Role::Center,
+        "F14_TID" | "F14_DDD" | "F14_ECMD" | "F4E_DSCG_TV" => return Role::Other,
+        _ => {}
+    }
+    let toks: Vec<&str> = u.split('_').collect();
+    let has = |set: &[&str]| toks.iter().any(|t| set.contains(t));
+    if has(&["CENTER", "CENTRE", "CMFCD", "CMFD", "AMPCD"]) {
+        Role::Center
+    } else if has(&["LEFT", "L", "LMFCD", "LMFD", "MFDL", "LMFD"]) {
+        Role::Left
+    } else if has(&["RIGHT", "R", "RMFCD", "RMFD", "MFDR"]) {
+        Role::Right
+    } else {
+        Role::Other
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl From<&Monitor> for MRect {
+    fn from(m: &Monitor) -> Self {
+        MRect { x: m.x as f32, y: m.y as f32, w: m.w as f32, h: m.h as f32 }
+    }
+}
+
+/// Biggest size keeping the slot's aspect (if locked), centred in `m`.
+pub fn fit_in(s: &mut Slot, m: MRect) {
+    if !s.center && s.margin != [0.0; 4] {
+        // framed display: the frame takes the whole area, the picture fits inside it
+        s.x = m.x.round();
+        s.y = m.y.round();
+        s.w = m.w.round();
+        s.h = m.h.round();
+        return;
+    }
+    if !s.lock {
+        s.x = m.x.round();
+        s.y = m.y.round();
+        s.w = m.w.round();
+        s.h = m.h.round();
+        s.aspect = s.w / s.h.max(1.0);
+        return;
+    }
+    let w = m.w.min(m.h * s.aspect);
+    let h = w / s.aspect;
+    s.w = w.round();
+    s.h = h.round();
+    s.x = (m.x + (m.w - w) / 2.0).round();
+    s.y = (m.y + (m.h - h) / 2.0).round();
+}
+
+pub fn next_id(l: &Layout) -> u32 {
+    l.slots.iter().map(|s| s.id).max().unwrap_or(0) + 1
+}
+
+fn new_slot(id: u32, names: Vec<String>) -> Slot {
+    Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] }
+}
+
+/// Names exported by the aircraft the user selected.
+pub fn selected_names(l: &Layout, modules: &[Module]) -> Vec<String> {
+    let mut v: Vec<String> = modules.iter().filter(|m| l.aircraft.get(&m.id).copied().unwrap_or(true)).flat_map(|m| m.viewports.iter().map(|v| v.name.clone())).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// What a physical monitor is for, chosen by the user (none = guessed from its shape).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MonAttr {
+    #[default]
+    Auto,
+    /// cockpit view
+    Main,
+    LeftMfd,
+    RightMfd,
+    /// centre MFD / MPCD / AMPCD
+    CenterMfd,
+    /// one wide screen holding both MFDs (left half / right half)
+    LeftRight,
+    /// secondary displays (TID, RWR, radios…)
+    Others,
+    /// never place anything on it
+    Unused,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MonAttrEntry {
+    /// Windows monitor name (\\.\DISPLAYn)
+    pub name: String,
+    pub attr: MonAttr,
+}
+
+pub fn attr_of(attrs: &[MonAttrEntry], m: &Monitor) -> MonAttr {
+    attrs.iter().find(|a| a.name == m.name).map(|a| a.attr).unwrap_or_default()
+}
+
+/// Center on the primary monitor, Left/Right on square side monitors, the rest unplaced
+/// (or tiled on free monitors when `place_others`).
+pub fn auto_layout(l: &mut Layout, monitors: &[Monitor], modules: &[Module], place_others: bool) {
+    auto_layout_with(l, monitors, modules, place_others, &[]);
+}
+
+/// Same, following the monitor attributes the user set (MFD left/right/centre, others, unused);
+/// monitors left on "Auto" are guessed from their shape.
+pub fn auto_layout_with(l: &mut Layout, monitors: &[Monitor], modules: &[Module], place_others: bool, attrs: &[MonAttrEntry]) {
+    let names = selected_names(l, modules);
+    let mut id = 1;
+    let mut slots = vec![];
+    let at = |m: &Monitor| attr_of(attrs, m);
+    let usable: Vec<&Monitor> = monitors.iter().filter(|m| at(m) != MonAttr::Unused).collect();
+    let prim = usable.iter().copied().find(|m| at(m) == MonAttr::Main).or_else(|| usable.iter().copied().find(|m| m.primary)).or(usable.first().copied());
+    let mut c = new_slot(id, vec!["Center".into()]);
+    id += 1;
+    c.center = true;
+    c.lock = false;
+    match prim {
+        Some(p) => fit_in(&mut c, p.into()),
+        None => {
+            c.w = 1920.;
+            c.h = 1080.;
+            c.aspect = 1920. / 1080.;
+        }
+    }
+    slots.push(c);
+    let sec: Vec<&Monitor> = usable.iter().copied().filter(|m| Some(*m) != prim).collect();
+    let with = |a: MonAttr| sec.iter().copied().find(|m| at(m) == a);
+    let auto_sec: Vec<&Monitor> = sec.iter().copied().filter(|m| at(m) == MonAttr::Auto).collect();
+    let mut squares: Vec<&Monitor> = auto_sec.iter().copied().filter(|m| {
+        let a = m.w as f32 / m.h as f32;
+        (0.8..=1.25).contains(&a)
+    }).collect();
+    squares.sort_by_key(|m| (m.x, m.y));
+    let user_set = sec.iter().any(|m| matches!(at(m), MonAttr::LeftMfd | MonAttr::RightMfd | MonAttr::CenterMfd | MonAttr::LeftRight));
+    let (mut lm, mut rm, mut cm) = (with(MonAttr::LeftMfd), with(MonAttr::RightMfd), with(MonAttr::CenterMfd));
+    let lr = with(MonAttr::LeftRight);
+    if !user_set {
+        lm = squares.first().copied();
+        rm = if squares.len() >= 2 { squares.last().copied() } else { None };
+        cm = if squares.len() >= 3 { Some(squares[1]) } else { None };
+    }
+    let used: Vec<&Monitor> = [lm, rm, cm, lr].into_iter().flatten().collect();
+    let others_mons: Vec<&Monitor> = sec.iter().copied().filter(|m| at(m) == MonAttr::Others).collect();
+    let mut pool: Vec<&Monitor> = if others_mons.is_empty() { auto_sec.iter().copied().filter(|m| !used.contains(m)).collect() } else { others_mons.clone() };
+    pool.sort_by_key(|m| -(m.w as i64 * m.h as i64));
+    let place_others = place_others || !others_mons.is_empty();
+
+    let by = |r: Role| -> Vec<String> { names.iter().filter(|n| role_of(n) == r).cloned().collect() };
+    let place = |names: Vec<String>, area: Option<MRect>, slots: &mut Vec<Slot>, id: &mut u32| {
+        if names.is_empty() {
+            return;
+        }
+        let mut s = new_slot(*id, names);
+        *id += 1;
+        match area {
+            Some(a) => fit_in(&mut s, a),
+            None => s.enabled = false,
+        }
+        slots.push(s);
+    };
+    let half = |m: &Monitor, right: bool| MRect { x: m.x as f32 + if right { m.w as f32 / 2. } else { 0. }, y: m.y as f32, w: m.w as f32 / 2., h: m.h as f32 };
+    if let Some(m) = lr {
+        place(by(Role::Left), Some(half(m, false)), &mut slots, &mut id);
+        place(by(Role::Right), Some(half(m, true)), &mut slots, &mut id);
+    } else if user_set {
+        place(by(Role::Left), lm.map(MRect::from), &mut slots, &mut id);
+        place(by(Role::Right), rm.map(MRect::from), &mut slots, &mut id);
+    } else if let Some(lm) = lm {
+        place(by(Role::Left), Some(lm.into()), &mut slots, &mut id);
+        let r_area = rm.map(MRect::from).or_else(|| if pool.is_empty() { None } else { Some(pool.remove(0).into()) });
+        place(by(Role::Right), r_area, &mut slots, &mut id);
+    } else if !pool.is_empty() {
+        let m = pool.remove(0);
+        place(by(Role::Left), Some(half(m, false)), &mut slots, &mut id);
+        place(by(Role::Right), Some(half(m, true)), &mut slots, &mut id);
+    } else {
+        place(by(Role::Left), None, &mut slots, &mut id);
+        place(by(Role::Right), None, &mut slots, &mut id);
+    }
+    let c_area = cm.map(MRect::from).or_else(|| if place_others && !user_set && !pool.is_empty() { Some(pool.remove(0).into()) } else { None });
+    place(by(Role::Center), c_area, &mut slots, &mut id);
+
+    let others: Vec<String> = by(Role::Other);
+    let mut oslots: Vec<Slot> = others.into_iter().map(|n| {
+        let s = new_slot(id, vec![n]);
+        id += 1;
+        s
+    }).collect();
+    if place_others && !pool.is_empty() && !oslots.is_empty() {
+        let area: f32 = pool.iter().map(|m| m.w as f32 * m.h as f32).sum();
+        let mut k = 0;
+        let n_total = oslots.len();
+        for (pi, m) in pool.iter().enumerate() {
+            let n = if pi == pool.len() - 1 { n_total - k } else { ((n_total as f32) * m.w as f32 * m.h as f32 / area).round() as usize };
+            let n = n.min(n_total - k);
+            if n == 0 {
+                continue;
+            }
+            let cols = ((n as f32 * m.w as f32 / m.h as f32).sqrt().round() as usize).max(1);
+            let rows = n.div_ceil(cols);
+            for i in 0..n {
+                let cell = MRect { x: m.x as f32 + (i % cols) as f32 * m.w as f32 / cols as f32, y: m.y as f32 + (i / cols) as f32 * m.h as f32 / rows as f32, w: m.w as f32 / cols as f32, h: m.h as f32 / rows as f32 };
+                fit_in(&mut oslots[k + i], cell);
+            }
+            k += n;
+        }
+    } else {
+        for s in &mut oslots {
+            s.enabled = false;
+        }
+    }
+    slots.extend(oslots);
+    l.slots = slots;
+}
+
+/// Monitor containing the slot centre, else the closest one.
+pub fn monitor_under<'a>(s: &Slot, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+    let (cx, cy) = (s.x + s.w / 2., s.y + s.h / 2.);
+    monitors.iter().find(|m| cx >= m.x as f32 && cx < (m.x + m.w) as f32 && cy >= m.y as f32 && cy < (m.y + m.h) as f32).or_else(|| {
+        monitors.iter().min_by(|a, b| {
+            let d = |m: &Monitor| (m.x as f32 + m.w as f32 / 2. - cx).powi(2) + (m.y as f32 + m.h as f32 / 2. - cy).powi(2);
+            d(a).total_cmp(&d(b))
+        })
+    })
+}
+
+pub fn inside(s: &Slot, m: &Monitor) -> bool {
+    s.x >= m.x as f32 && s.y >= m.y as f32 && s.x + s.w <= (m.x + m.w) as f32 && s.y + s.h <= (m.y + m.h) as f32
+}
+
+/// Move/shrink a slot so it sits entirely on the monitor under it.
+pub fn snap_into(s: &mut Slot, monitors: &[Monitor]) {
+    let Some(m) = monitor_under(s, monitors) else { return };
+    if s.w > m.w as f32 || s.h > m.h as f32 {
+        fit_in(s, m.into());
+        return;
+    }
+    s.x = s.x.clamp(m.x as f32, (m.x + m.w) as f32 - s.w).round();
+    s.y = s.y.clamp(m.y as f32, (m.y + m.h) as f32 - s.h).round();
+}
+
+fn touches(s: &Slot, m: &Monitor) -> bool {
+    s.x < (m.x + m.w) as f32 && s.x + s.w > m.x as f32 && s.y < (m.y + m.h) as f32 && s.y + s.h > m.y as f32
+}
+
+/// Top-left corner of the DCS window in Windows coordinates (primary monitor = 0,0).
+/// It is (0,0) unless a picture sits on a monitor left of or above the primary one:
+/// then the window starts there and every viewport is shifted accordingly.
+pub fn origin(l: &Layout, monitors: &[Monitor]) -> (i64, i64) {
+    let en: Vec<&Slot> = l.slots.iter().filter(|s| s.enabled).collect();
+    let (mut x, mut y) = (0f32, 0f32);
+    for s in &en {
+        x = x.min(s.x);
+        y = y.min(s.y);
+    }
+    for m in monitors.iter().filter(|m| en.iter().any(|s| touches(s, m))) {
+        x = x.min(m.x as f32);
+        y = y.min(m.y as f32);
+    }
+    (x.round() as i64, y.round() as i64)
+}
+
+/// Size of the DCS window: covers every placed slot and every monitor they touch, from `origin`.
+pub fn resolution(l: &Layout, monitors: &[Monitor]) -> (i64, i64) {
+    let en: Vec<&Slot> = l.slots.iter().filter(|s| s.enabled).collect();
+    let mut w = 0f32;
+    let mut h = 0f32;
+    for s in &en {
+        w = w.max(s.x + s.w);
+        h = h.max(s.y + s.h);
+    }
+    for m in monitors.iter().filter(|m| en.iter().any(|s| touches(s, m))) {
+        w = w.max((m.x + m.w) as f32);
+        h = h.max((m.y + m.h) as f32);
+    }
+    let (ox, oy) = origin(l, monitors);
+    ((w.round() as i64 - ox).max(0), (h.round() as i64 - oy).max(0))
+}
+
+/// Rects as written in the Lua file: relative to the DCS window (shifted by `origin`).
+pub fn dcs_rects(l: &Layout, monitors: &[Monitor]) -> Vec<Rect> {
+    let (ox, oy) = origin(l, monitors);
+    rects(l).into_iter().map(|mut r| {
+        r.x -= ox as f64;
+        r.y -= oy as f64;
+        r
+    }).collect()
+}
+
+/// Rects for the Lua file (one per name; the Center slot first).
+pub fn rects(l: &Layout) -> Vec<Rect> {
+    let mut out = vec![];
+    for s in l.slots.iter().filter(|s| s.enabled) {
+        let (ix, iy, iw, ih) = s.image();
+        let r = |n: &str| Rect { name: n.into(), x: ix as f64, y: iy as f64, w: iw as f64, h: ih as f64 };
+        if s.center {
+            out.insert(0, r("Center"));
+        } else {
+            for n in &s.names {
+                out.push(r(n));
+            }
+        }
+    }
+    out
+}
+
+/// Black background behind DCS (like Helios): the whole area of each secondary monitor that shows
+/// a picture (or of every secondary monitor). DCS draws its pictures on top of it.
+pub fn background_rects(l: &Layout, monitors: &[Monitor], all_secondary: bool) -> Vec<(f32, f32, f32, f32)> {
+    monitors
+        .iter()
+        .filter(|m| !m.primary)
+        .filter(|m| all_secondary || l.slots.iter().any(|s| s.enabled && !s.center && s.x < (m.x + m.w) as f32 && s.x + s.w > m.x as f32 && s.y < (m.y + m.h) as f32 && s.y + s.h > m.y as f32))
+        .map(|m| (m.x as f32, m.y as f32, m.w as f32, m.h as f32))
+        .collect()
+}
+
+/// Black masks over the secondary monitors except the pictures (not used by the app any more).
+/// Black background "like Helios": every secondary monitor that shows a picture (or all of them)
+/// is covered with black rectangles, except where DCS draws a picture. Returns the black rectangles.
+pub fn mask_rects(l: &Layout, monitors: &[Monitor], all_secondary: bool) -> Vec<(f32, f32, f32, f32)> {
+    let imgs: Vec<(f32, f32, f32, f32)> = l.slots.iter().filter(|s| s.enabled && !s.center).map(|s| s.image()).collect();
+    let mut out = vec![];
+    for m in monitors.iter().filter(|m| !m.primary) {
+        let (mx, my, mw, mh) = (m.x as f32, m.y as f32, m.w as f32, m.h as f32);
+        let inter: Vec<(f32, f32, f32, f32)> = imgs.iter().filter_map(|&(x, y, w, h)| {
+            let (a, b) = (x.max(mx), y.max(my));
+            let (c, d) = ((x + w).min(mx + mw), (y + h).min(my + mh));
+            (c > a && d > b).then_some((a, b, c, d))
+        }).collect();
+        if inter.is_empty() && !all_secondary {
+            continue;
+        }
+        // grid decomposition on every edge, then merge free cells row by row
+        let mut xs = vec![mx, mx + mw];
+        let mut ys = vec![my, my + mh];
+        for &(a, b, c, d) in &inter {
+            xs.extend([a, c]);
+            ys.extend([b, d]);
+        }
+        xs.sort_by(f32::total_cmp);
+        xs.dedup();
+        ys.sort_by(f32::total_cmp);
+        ys.dedup();
+        for j in 0..ys.len() - 1 {
+            let mut run: Option<f32> = None;
+            for i in 0..xs.len() - 1 {
+                let (cx, cy) = ((xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0);
+                let covered = inter.iter().any(|&(a, b, c, d)| cx > a && cx < c && cy > b && cy < d);
+                match (covered, run) {
+                    (false, None) => run = Some(xs[i]),
+                    (true, Some(x0)) => {
+                        out.push((x0, ys[j], xs[i] - x0, ys[j + 1] - ys[j]));
+                        run = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(x0) = run {
+                out.push((x0, ys[j], xs[xs.len() - 1] - x0, ys[j + 1] - ys[j]));
+            }
+        }
+    }
+    // merge vertically identical neighbours to keep the number of windows low
+    out.sort_by(|a, b| (a.0, a.2, a.1).partial_cmp(&(b.0, b.2, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut merged: Vec<(f32, f32, f32, f32)> = vec![];
+    for r in out {
+        if let Some(last) = merged.last_mut() {
+            if last.0 == r.0 && last.2 == r.2 && (last.1 + last.3 - r.1).abs() < 0.5 {
+                last.3 += r.3;
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    merged
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Warn {
+    NoMonitors,
+    NoCenter,
+    Overflow(u32),
+    PrimaryNotTopLeft,
+    TooBig,
+    /// Windows scaling differs from what DCS measured
+    Dpi,
+}
+
+impl Warn {
+    pub fn blocking(&self) -> bool {
+        matches!(self, Warn::NoCenter | Warn::TooBig)
+    }
+    pub fn slot(&self) -> Option<u32> {
+        match self {
+            Warn::Overflow(i) => Some(*i),
+            _ => None,
+        }
+    }
+}
+
+/// Visible part of a physical monitor (the bezel may hide its edges): margins in pixels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct VisibleArea {
+    /// monitor_key(): name + resolution, so a new / changed monitor is detected
+    pub key: String,
+    /// false = 100 % of the screen
+    pub custom: bool,
+    /// left, top, right, bottom
+    pub margins: [i32; 4],
+}
+
+pub fn monitor_key(m: &Monitor) -> String {
+    format!("{}|{}x{}", m.name, m.w, m.h)
+}
+
+/// Monitors reduced to their visible area: every placement (automatic layout, fill, snapping, drops)
+/// works on these, while the DCS window and the black background still use the physical monitors.
+pub fn visible_monitors(monitors: &[Monitor], areas: &[VisibleArea]) -> Vec<Monitor> {
+    monitors
+        .iter()
+        .map(|m| {
+            let mut v = m.clone();
+            if let Some(a) = areas.iter().find(|a| a.custom && a.key == monitor_key(m)) {
+                let [l, t, r, b] = a.margins.map(|x| x.max(0));
+                let (l, r) = if l + r > m.w - 16 { (0, 0) } else { (l, r) };
+                let (t, b) = if t + b > m.h - 16 { (0, 0) } else { (t, b) };
+                v.x += l;
+                v.y += t;
+                v.w -= l + r;
+                v.h -= t + b;
+            }
+            v
+        })
+        .collect()
+}
+
+/// `areas` = visible_monitors(): a picture must sit inside one of them.
+pub fn warnings(l: &Layout, monitors: &[Monitor], areas: &[Monitor], dcs_mons: &[(i64, i64, i64, i64)]) -> Vec<Warn> {
+    let mut w = vec![];
+    if monitors.is_empty() {
+        w.push(Warn::NoMonitors);
+    }
+    if !l.slots.iter().any(|s| s.center && s.enabled) {
+        w.push(Warn::NoCenter);
+    }
+    let used: Vec<&Slot> = l.slots.iter().filter(|s| s.enabled).collect();
+    if origin(l, monitors) != (0, 0) {
+        w.push(Warn::PrimaryNotTopLeft);
+    }
+    for s in &used {
+        if !s.center && !areas.is_empty() && !areas.iter().any(|m| inside(s, m)) {
+            w.push(Warn::Overflow(s.id));
+        }
+    }
+    let (rw, rh) = resolution(l, monitors);
+    if rw > crate::dcs::MAX_DIM || rh > crate::dcs::MAX_DIM {
+        w.push(Warn::TooBig);
+    }
+    if !dcs_mons.is_empty() && !monitors.is_empty() {
+        let mut a: Vec<(i64, i64)> = monitors.iter().map(|m| (m.w as i64, m.h as i64)).collect();
+        let mut b: Vec<(i64, i64)> = dcs_mons.iter().map(|m| (m.2, m.3)).collect();
+        a.sort();
+        b.sort();
+        if a.len() == b.len() && a != b {
+            w.push(Warn::Dpi);
+        }
+    }
+    w
+}
+
+/// Build slots from an existing DCS Monitor Setup file (same coordinates = one slot with aliases).
+pub fn import_setup(sf: &SetupFile, monitors: &[Monitor]) -> Option<Vec<Slot>> {
+    if sf.not_importable.is_some() {
+        return None;
+    }
+    let mut slots: Vec<Slot> = vec![];
+    let mut id = 1;
+    for v in &sf.viewports {
+        let (x, y, w, h) = (v.x as f32, v.y as f32, v.w as f32, v.h as f32);
+        if v.name == "Center" {
+            let mut s = new_slot(id, vec!["Center".into()]);
+            s.center = true;
+            s.lock = false;
+            (s.x, s.y, s.w, s.h, s.aspect) = (x, y, w, h, w / h.max(1.));
+            slots.insert(0, s);
+            id += 1;
+            continue;
+        }
+        if let Some(s) = slots.iter_mut().find(|s| !s.center && s.x == x && s.y == y && s.w == w && s.h == h) {
+            if !s.names.contains(&v.name) {
+                s.names.push(v.name.clone());
+            }
+            continue;
+        }
+        let mut s = new_slot(id, vec![v.name.clone()]);
+        id += 1;
+        (s.x, s.y, s.w, s.h, s.aspect) = (x, y, w, h, w / h.max(1.));
+        slots.push(s);
+    }
+    // real-world files are often 1-3 px off a monitor: snap them in
+    for s in slots.iter_mut().filter(|s| !s.center) {
+        if let Some(m) = monitor_under(s, monitors) {
+            let (dx, dy) = ((s.x - m.x as f32).abs().min(((s.x + s.w) - (m.x + m.w) as f32).abs()), (s.y - m.y as f32).abs().min(((s.y + s.h) - (m.y + m.h) as f32).abs()));
+            if !inside(s, m) && dx <= 3. && dy <= 3. && s.w <= m.w as f32 && s.h <= m.h as f32 {
+                snap_into(s, monitors);
+            }
+        }
+    }
+    Some(slots)
+}
+
+// ---------------------------------------------------------------- config export / import
+
+pub const CONFIG_EXT: &str = "ddmconfig";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConfigFile {
+    pub format: u32,
+    pub app: String,
+    pub version: String,
+    pub exported: String,
+    pub monitors: Vec<Monitor>,
+    pub layout: Layout,
+}
+
+pub fn export_config(l: &Layout, monitors: &[Monitor], stamp: &str) -> String {
+    serde_json::to_string_pretty(&ConfigFile { format: 1, app: "DCS Display Mapper".into(), version: env!("CARGO_PKG_VERSION").into(), exported: stamp.into(), monitors: monitors.to_vec(), layout: l.clone() }).unwrap()
+}
+
+pub fn parse_config(s: &str) -> Result<ConfigFile, String> {
+    let c: ConfigFile = serde_json::from_str(s).map_err(|e| format!("err_config:{e}"))?;
+    if c.format != 1 || c.app != "DCS Display Mapper" {
+        return Err("err_config_format".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for s in &c.layout.slots {
+        let finite = [s.x, s.y, s.w, s.h, s.aspect].iter().all(|v| v.is_finite());
+        if !finite || s.w <= 0. || s.h <= 0. || s.aspect <= 0. || !ids.insert(s.id) {
+            return Err("err_config_values".into());
+        }
+        if !s.center && (s.names.is_empty() || !s.names.iter().all(|n| crate::dcs::is_viewport_name(n) && n != "Center")) {
+            return Err("err_config_values".into());
+        }
+    }
+    if c.layout.slots.iter().filter(|s| s.center).count() > 1 {
+        return Err("err_config_values".into());
+    }
+    Ok(c)
+}
+
+/// Same screens (geometry), whatever their Windows names.
+pub fn same_monitors(a: &[Monitor], b: &[Monitor]) -> bool {
+    let key = |v: &[Monitor]| {
+        let mut k: Vec<(i32, i32, i32, i32, bool)> = v.iter().map(|m| (m.x, m.y, m.w, m.h, m.primary)).collect();
+        k.sort();
+        k
+    };
+    key(a) == key(b)
+}
+
+/// Map a layout made for `from` monitors onto `to` monitors: primary->primary, then other
+/// monitors paired by size, then by shape and left-to-right order. Unmapped slots become unplaced.
+pub fn adapt_layout(l: &Layout, from: &[Monitor], to: &[Monitor]) -> (Layout, usize) {
+    let mut out = l.clone();
+    let mut pairs: Vec<(usize, usize)> = vec![];
+    let fp = from.iter().position(|m| m.primary);
+    let tp = to.iter().position(|m| m.primary);
+    if let (Some(a), Some(b)) = (fp, tp) {
+        pairs.push((a, b));
+    }
+    let mut fs: Vec<usize> = (0..from.len()).filter(|i| Some(*i) != fp).collect();
+    let mut ts: Vec<usize> = (0..to.len()).filter(|i| Some(*i) != tp).collect();
+    fs.sort_by_key(|&i| (from[i].x, from[i].y));
+    ts.sort_by_key(|&i| (to[i].x, to[i].y));
+    // same size first
+    for &f in &fs.clone() {
+        if let Some(pos) = ts.iter().position(|&t| to[t].w == from[f].w && to[t].h == from[f].h) {
+            pairs.push((f, ts.remove(pos)));
+            fs.retain(|&x| x != f);
+        }
+    }
+    // then similar shape, in order
+    for &f in &fs.clone() {
+        let fa = from[f].w as f32 / from[f].h as f32;
+        if let Some(pos) = ts.iter().position(|&t| ((to[t].w as f32 / to[t].h as f32) / fa - 1.).abs() < 0.2) {
+            pairs.push((f, ts.remove(pos)));
+            fs.retain(|&x| x != f);
+        }
+    }
+    let mut unplaced = 0;
+    for s in out.slots.iter_mut().filter(|s| s.enabled) {
+        let Some(src) = monitor_under(s, from) else { continue };
+        let fi = from.iter().position(|m| m == src).unwrap();
+        match pairs.iter().find(|p| p.0 == fi) {
+            Some(&(_, ti)) => {
+                let (a, b) = (&from[fi], &to[ti]);
+                let (sx, sy) = (b.w as f32 / a.w as f32, b.h as f32 / a.h as f32);
+                let k = if s.lock { sx.min(sy) } else { 1. };
+                let (rx, ry) = ((s.x - a.x as f32) / a.w as f32, (s.y - a.y as f32) / a.h as f32);
+                if s.lock {
+                    let (nw, nh) = (s.w * k, s.h * k);
+                    let cx = b.x as f32 + (rx + s.w / a.w as f32 / 2.) * b.w as f32;
+                    let cy = b.y as f32 + (ry + s.h / a.h as f32 / 2.) * b.h as f32;
+                    (s.w, s.h, s.x, s.y) = (nw.round(), nh.round(), (cx - nw / 2.).round(), (cy - nh / 2.).round());
+                } else {
+                    (s.x, s.y, s.w, s.h) = ((b.x as f32 + rx * b.w as f32).round(), (b.y as f32 + ry * b.h as f32).round(), (s.w * sx).round(), (s.h * sy).round());
+                    s.aspect = s.w / s.h.max(1.);
+                }
+                if !s.center {
+                    snap_into(s, to);
+                }
+            }
+            None => {
+                if !s.center {
+                    s.enabled = false;
+                    unplaced += 1;
+                }
+            }
+        }
+    }
+    (out, unplaced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dcs::Viewport;
+
+    pub fn fabian() -> Vec<Monitor> {
+        let m = |n: &str, x, y, w, h, p| Monitor { name: n.into(), x, y, w, h, primary: p };
+        vec![m("\\\\.\\DISPLAY2", 0, 0, 3840, 2160, true), m("\\\\.\\DISPLAY3", 3840, 810, 1920, 1080, false), m("\\\\.\\DISPLAY1", 456, 2160, 800, 800, false), m("\\\\.\\DISPLAY10", 1256, 2160, 1200, 2000, false), m("\\\\.\\DISPLAY4", 2456, 2160, 800, 800, false)]
+    }
+    pub fn mods() -> Vec<Module> {
+        let m = |id: &str, n: &[&str]| Module { id: id.into(), name: id.into(), viewports: n.iter().map(|x| Viewport { name: x.to_string(), sure: true, file: String::new(), line: 1 }).collect(), ..Default::default() };
+        vec![m("F14", &["F14_DDD", "F14_ECMD", "F14_HSD", "F14_TID", "F14_UHF_ARC159", "F14_VDI", "F14_VHF_ARC182"]), m("A10", &["LEFT_MFCD", "RIGHT_MFCD"]), m("FA18", &["CENTER_MFCD", "LEFT_MFCD", "RIGHT_MFCD"]), m("Ka50", &["ABRIS", "LEFT_MFCD", "RIGHT_MFCD", "Shkval"]), m("T45", &["MFDL", "MFDR"])]
+    }
+
+    #[test]
+    fn roles() {
+        assert_eq!(role_of("BRIGHTNESS_PANEL"), Role::Other);
+        assert_eq!(role_of("FLEFT_X"), Role::Other);
+        assert_eq!(role_of("A29B_LEFT_MFCD"), Role::Left);
+        assert_eq!(role_of("F14_VDI"), Role::Left);
+        assert_eq!(role_of("CENTER_MFCD"), Role::Center);
+        assert_eq!(role_of("CP_MFDL"), Role::Left);
+    }
+
+    #[test]
+    fn auto_layout_fabian() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        let en: Vec<&Slot> = l.slots.iter().filter(|s| s.enabled).collect();
+        assert_eq!(en.len(), 3);
+        assert_eq!(en[0].rect(), (0., 0., 3840., 2160.));
+        assert_eq!(en[1].rect(), (456., 2160., 800., 800.));
+        assert_eq!(en[1].names, vec!["F14_VDI", "LEFT_MFCD", "MFDL", "Shkval"]);
+        assert_eq!(en[2].rect(), (2456., 2160., 800., 800.));
+        assert_eq!(resolution(&l, &fabian()), (3840, 2960));
+        assert!(warnings(&l, &fabian(), &fabian(), &[]).is_empty());
+        let r = rects(&l);
+        assert_eq!(r[0].name, "Center");
+        assert_eq!(r.len(), 9);
+        let mut l2 = Layout::default();
+        auto_layout(&mut l2, &fabian(), &mods(), true);
+        assert!(l2.slots.iter().all(|s| s.enabled));
+        assert!(l2.slots.iter().filter(|s| !s.center).all(|s| fabian().iter().any(|m| inside(s, m))));
+    }
+
+    #[test]
+    fn warnings_and_snap() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        l.slots[1].x = 455.;
+        assert_eq!(warnings(&l, &fabian(), &fabian(), &[]), vec![Warn::Overflow(l.slots[1].id)]);
+        snap_into(&mut l.slots[1], &fabian());
+        assert_eq!(l.slots[1].x, 456.);
+        l.slots[1].x = -10.;
+        let w = warnings(&l, &fabian(), &fabian(), &[]);
+        assert!(w.contains(&Warn::Overflow(l.slots[1].id)) && w.contains(&Warn::PrimaryNotTopLeft));
+        // DCS measured 2560x1440 for the 4K screen = 150 % scaling
+        let mut d: Vec<(i64, i64, i64, i64)> = fabian().iter().map(|m| (m.x as i64, m.y as i64, m.w as i64, m.h as i64)).collect();
+        d[0] = (0, 0, 2560, 1440);
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        assert_eq!(warnings(&l, &fabian(), &fabian(), &d), vec![Warn::Dpi]);
+    }
+
+    #[test]
+    fn config_roundtrip_and_adapt() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        let s = export_config(&l, &fabian(), "t");
+        let c = parse_config(&s).unwrap();
+        assert_eq!(c.layout, l);
+        assert!(same_monitors(&c.monitors, &fabian()));
+        assert!(parse_config("{}").is_err());
+        let bad = s.replace("\"LEFT_MFCD\"", "\"bad name\"");
+        assert!(parse_config(&bad).is_err());
+        // a smaller rig: 1440p primary, two 600x600 squares further right
+        let m = |x, y, w, h, p| Monitor { name: String::new(), x, y, w, h, primary: p };
+        let to = vec![m(0, 0, 2560, 1440, true), m(2560, 0, 600, 600, false), m(3160, 0, 600, 600, false)];
+        let (a, unplaced) = adapt_layout(&l, &fabian(), &to);
+        assert_eq!(unplaced, 0);
+        let en: Vec<&Slot> = a.slots.iter().filter(|s| s.enabled).collect();
+        assert_eq!(en[0].rect(), (0., 0., 2560., 1440.));
+        assert_eq!(en[1].rect(), (2560., 0., 600., 600.));
+        assert_eq!(en[2].rect(), (3160., 0., 600., 600.));
+    }
+
+    #[test]
+    fn black_frame_and_masks() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        // frame 40 px on the left, 0 elsewhere: picture keeps square, centred in the remaining 760x800
+        l.slots[1].margin = [40.0, 0.0, 0.0, 0.0];
+        assert_eq!(l.slots[1].image(), (496.0, 2180.0, 760.0, 760.0));
+        let r = rects(&l);
+        let v = r.iter().find(|r| r.name == "F14_VDI").unwrap();
+        assert_eq!((v.x, v.y, v.w, v.h), (496.0, 2180.0, 760.0, 760.0));
+        // unlocked: picture = slot minus frame
+        l.slots[1].lock = false;
+        assert_eq!(l.slots[1].image(), (496.0, 2160.0, 760.0, 800.0));
+        l.slots[1].lock = true;
+        let masks = mask_rects(&l, &fabian(), false);
+        // DISPLAY1 (picture 760x760 inside) and DISPLAY4 (fully covered by its picture): only DISPLAY1 gets black
+        let area: f32 = masks.iter().map(|m| m.2 * m.3).sum();
+        assert_eq!(area, 800.0 * 800.0 - 760.0 * 760.0);
+        for m in &masks {
+            assert!(m.0 >= 456.0 && m.0 + m.2 <= 1256.0 && m.1 >= 2160.0, "{m:?}");
+        }
+        assert!(masks.len() <= 4);
+        // all secondary monitors: unused ones are fully black
+        let all = mask_rects(&l, &fabian(), true);
+        let area_all: f32 = all.iter().map(|m| m.2 * m.3).sum();
+        assert_eq!(area_all, area + 1920.0 * 1080.0 + 1200.0 * 2000.0);
+    }
+
+    #[test]
+    fn background_behind_dcs() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        let b = background_rects(&l, &fabian(), false);
+        assert_eq!(b, vec![(456., 2160., 800., 800.), (2456., 2160., 800., 800.)]);
+        assert_eq!(background_rects(&l, &fabian(), true).len(), 4);
+    }
+
+    #[test]
+    fn monitor_attributes_drive_the_layout() {
+        let mons = fabian();
+        let e = |n: &str, a| MonAttrEntry { name: format!("\\\\.\\{n}"), attr: a };
+        // MFD screens plugged the other way: DISPLAY4 is the left one
+        let attrs = vec![e("DISPLAY4", MonAttr::LeftMfd), e("DISPLAY1", MonAttr::RightMfd), e("DISPLAY10", MonAttr::Others), e("DISPLAY3", MonAttr::Unused)];
+        let mut l = Layout::default();
+        auto_layout_with(&mut l, &mons, &mods(), false, &attrs);
+        let on = |n: &str| l.slots.iter().filter(|s| s.enabled && !s.center).filter(|s| monitor_under(s, &mons).unwrap().name.ends_with(n)).flat_map(|s| s.names.clone()).collect::<Vec<_>>();
+        assert!(on("DISPLAY4").contains(&"LEFT_MFCD".to_string()));
+        assert!(on("DISPLAY1").contains(&"RIGHT_MFCD".to_string()));
+        assert!(on("DISPLAY10").contains(&"F14_TID".to_string()), "others go to the Others monitor even without place_others");
+        assert!(on("DISPLAY3").is_empty());
+        // one wide screen for both MFDs
+        let attrs = vec![e("DISPLAY10", MonAttr::LeftRight)];
+        let mut l = Layout::default();
+        auto_layout_with(&mut l, &mons, &mods(), false, &attrs);
+        let d10 = mons.iter().find(|m| m.name.ends_with("DISPLAY10")).unwrap();
+        let left = l.slots.iter().find(|s| s.names.contains(&"LEFT_MFCD".to_string())).unwrap();
+        let right = l.slots.iter().find(|s| s.names.contains(&"RIGHT_MFCD".to_string())).unwrap();
+        assert!(inside(left, d10) && inside(right, d10) && left.x < right.x);
+        // no attribute: same as before
+        let mut a = Layout::default();
+        let mut b = Layout::default();
+        auto_layout(&mut a, &mons, &mods(), false);
+        auto_layout_with(&mut b, &mons, &mods(), false, &[]);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn visible_area_limits_placement() {
+        let mons = fabian();
+        let small = mons.iter().find(|m| m.name.ends_with("DISPLAY1")).unwrap().clone();
+        let areas = vec![VisibleArea { key: monitor_key(&small), custom: true, margins: [20, 10, 20, 30] }];
+        let vis = visible_monitors(&mons, &areas);
+        let v = vis.iter().find(|m| m.name == small.name).unwrap();
+        assert_eq!((v.x, v.y, v.w, v.h), (small.x + 20, small.y + 10, small.w - 40, small.h - 40));
+        // automatic layout on the visible areas: the square picture fits inside the visible part
+        let mut l = Layout::default();
+        auto_layout(&mut l, &vis, &mods(), false);
+        let s = l.slots.iter().find(|s| s.enabled && monitor_under(s, &mons).map(|m| &m.name) == Some(&small.name)).unwrap();
+        assert!(inside(s, v), "{:?}", s.rect());
+        assert!(warnings(&l, &mons, &vis, &[]).is_empty());
+        // the DCS window still covers the whole physical monitor
+        assert_eq!(resolution(&l, &mons).1, (small.y + small.h) as i64);
+        // absurd margins are ignored
+        let bad = vec![VisibleArea { key: monitor_key(&small), custom: true, margins: [500, 0, 500, 0] }];
+        assert_eq!(visible_monitors(&mons, &bad).iter().find(|m| m.name == small.name).unwrap().w, small.w);
+    }
+
+    #[test]
+    fn monitors_left_of_primary() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        assert_eq!(origin(&l, &fabian()), (0, 0));
+        // move the left picture onto a monitor left of the primary one
+        let m = |x, y, w, h, p| Monitor { name: "m".into(), x, y, w, h, primary: p };
+        let mons = vec![m(0, 0, 1920, 1080, true), m(-1280, -100, 1280, 1024, false)];
+        let mut l = Layout::default();
+        auto_layout(&mut l, &mons, &mods(), false);
+        let s = l.slots.iter_mut().find(|s| !s.center && s.enabled).unwrap();
+        (s.x, s.y, s.w, s.h) = (-1000., 100., 300., 300.);
+        assert_eq!(origin(&l, &mons), (-1280, -100));
+        assert_eq!(resolution(&l, &mons), (3200, 1180));
+        let r = dcs_rects(&l, &mons);
+        assert!(r.iter().any(|r| r.x == 280. && r.y == 200.));
+        assert!(r.iter().any(|r| r.name == "Center" && r.x == 1280. && r.y == 100.));
+        assert!(r.iter().all(|r| r.x >= 0. && r.y >= 0.));
+        assert!(warnings(&l, &mons, &mons, &[]).contains(&Warn::PrimaryNotTopLeft));
+        assert!(!warnings(&l, &mons, &mons, &[]).iter().any(|w| w.blocking()));
+    }
+
+    #[test]
+    fn import_snaps_one_pixel() {
+        let sf = SetupFile {
+            viewports: vec![
+                Rect { name: "Center".into(), x: 0., y: 0., w: 3840., h: 2160. },
+                Rect { name: "F14_VDI".into(), x: 456., y: 2160., w: 800., h: 800. },
+                Rect { name: "F14_HSD".into(), x: 2455., y: 2160., w: 800., h: 800. },
+                Rect { name: "RIGHT_MFCD".into(), x: 2455., y: 2160., w: 800., h: 800. },
+            ],
+            ..Default::default()
+        };
+        let s = import_setup(&sf, &fabian()).unwrap();
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[2].names, vec!["F14_HSD", "RIGHT_MFCD"]);
+        assert_eq!(s[2].x, 2456.);
+    }
+}

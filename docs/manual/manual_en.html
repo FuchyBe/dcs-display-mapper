@@ -1,0 +1,303 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>DCS Display Mapper — Manual</title><style>
+@page { size: A4; margin: 13mm 14mm 13mm 14mm; }
+* { box-sizing: border-box; }
+body { font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 9.8pt; line-height: 1.45; color: #1c2430; margin:0; }
+h1 { font-size: 20pt; color:#0b6b52; margin: 0 0 6pt; border-bottom: 2px solid #17b890; padding-bottom: 4pt; page-break-after: avoid; }
+h2 { font-size: 13pt; color:#0b6b52; margin: 16pt 0 4pt; page-break-after: avoid; }
+h3 { font-size: 11pt; margin: 10pt 0 3pt; page-break-after: avoid; }
+p { margin: 4pt 0 6pt; }
+ul, ol { margin: 3pt 0 8pt 0; padding-left: 18pt; } li { margin: 2pt 0; }
+code, .kbd { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.8pt; background:#eef2f5; padding: 0 3pt; border-radius: 3px; }
+.kbd { border:1px solid #c5ced6; background:#f7f9fa; font-weight:600; }
+.pb { page-break-before: always; } section { margin-top: 12pt; } .cover{margin-top:0}
+figure { margin: 8pt 0 10pt; text-align:center; page-break-inside: avoid; }
+figure img { max-height: 95mm; max-width: 100%; border: 1px solid #c9d2d9; border-radius: 4px; }
+figure.narrow img { max-width: 56%; } figure.half img { max-width: 100%; max-height: 80mm; } figure.wide img { max-width:100%; }
+figcaption { font-size: 8.6pt; color:#56626e; margin-top: 3pt; text-align:left; }
+.row { display:flex; gap:10pt; align-items:flex-start; } .row figure { flex:1; margin:4pt 0; } .row figure img{max-width:100%}
+.note, .tip, .warn { border-left: 4px solid; padding: 5pt 9pt; margin: 8pt 0; border-radius: 0 4px 4px 0; page-break-inside: avoid; }
+.note { background:#eef6ff; border-color:#3b82c4; } .tip { background:#eafaf4; border-color:#17b890; } .warn { background:#fff6e5; border-color:#f0a020; }
+table { border-collapse: collapse; width:100%; margin: 6pt 0 10pt; font-size: 9.4pt; } tr { page-break-inside: avoid; }
+th, td { border:1px solid #d3dbe1; padding: 3pt 6pt; text-align:left; vertical-align: top; } th { background:#eef2f5; }
+.cover { padding: 6mm 0 8mm; }
+.cover h1 { font-size: 30pt; border:none; } .cover .sub { font-size: 14pt; color:#4a5663; }
+.cover .ver { margin-top: 16pt; color:#6a7783; }
+.legend span.dot { display:inline-block; width:10pt; height:10pt; border-radius:2px; margin-right:4pt; vertical-align:-1pt; }
+.toc li { margin: 1pt 0; }
+.badge { display:inline-block; background:#ffb020; color:#111; font-weight:700; border-radius:50%; width:13pt; height:13pt; text-align:center; font-size:8.5pt; line-height:13pt; }
+</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">User manual — place the DCS World exported displays on your monitors, and back up your HOTAS bindings</div><div class="ver">Version 0.6.1 · Windows · portable program (a single .exe file)</div></section>
+<section><h1>Contents</h1><ol class="toc">
+<li>What the app does</li><li>Before you start</li><li>Quick start in 3 steps</li><li>Visible area and role of each monitor</li><li>The window explained</li><li>Mouse and keyboard</li><li>Black background behind DCS (like Helios)</li><li>Several aircraft on the same screens</li><li>Apply to DCS: what gets written</li><li>Automatic checks and diagnostic</li><li>Backups and restore</li><li>Export, import, load an existing DCS file</li><li>DCS folders</li><li>HOTAS bindings (Bindings tab)</li><li>Troubleshooting and FAQ</li><li>Support</li><li>Cheat sheet</li></ol>
+<h2>What the app does</h2>
+<ul><li>DCS World can “export” cockpit displays (MFD/MFCD, F-14 VDI and HSD, Ka-50 Shkval and ABRIS…) to extra monitors, but you normally have to write a <em>Monitor Setup</em> Lua file by hand.</li>
+<li><b>DCS Display Mapper</b> detects your monitors and the installed DCS aircraft, proposes a layout, and lets you fine-tune it with the mouse.</li>
+<li>One click on “Apply to DCS” writes the display file and sets DCS up (resolution, windowed mode, window position).</li>
+<li>Every changed file is <b>backed up first</b>; you can undo any action or revert DCS to its original configuration.</li>
+<li>The program is portable: a single <code>DCS-Display-Mapper.exe</code>, nothing to install.</li></ul>
+<h3>What the app changes on your PC</h3>
+<table><tr><th>File</th><th>What changes</th></tr>
+<tr><td><code>Saved Games\DCS\Config\MonitorSetup\&lt;name&gt;.lua</code></td><td>File created (default <code>DDM_cockpit.lua</code>): the position of every exported display.</td></tr>
+<tr><td><code>Saved Games\DCS\Config\options.lua</code></td><td>Only 5 graphics settings: <code>multiMonitorSetup</code>, <code>width</code>, <code>height</code>, <code>fullScreen</code> (set to <code>false</code>) and <code>aspect</code>.</td></tr>
+<tr><td><code>Saved Games\DCS\Config\appSettings.lua</code></td><td>Only <code>windowPlacement</code>: DCS window at 0,0 and at the computed size (if the file exists and the value changes).</td></tr>
+<tr><td><code>Saved Games\DCS\Config\DCS-Display-Mapper\</code></td><td>Backup folder and action journal.</td></tr>
+<tr><td><code>%APPDATA%\DCS-Display-Mapper\config.json</code></td><td>The app's own settings (language, folders, last layout).</td></tr></table>
+<div class="note">Your other DCS settings are never touched.</div></section>
+<section><h1>Before you start</h1>
+<h2>First launch: SmartScreen</h2>
+<p>The program is not digitally signed. On first launch Windows may show “<b>Windows protected your PC</b>” (SmartScreen). Click <b>More info</b>, then <b>Run anyway</b>. This only appears once.</p>
+<h2>Before applying</h2>
+<ul><li><b>Close DCS.</b> If DCS is running it would rewrite its settings when quitting, so “Apply to DCS” is greyed out (see “Troubleshooting”).</li>
+<li><b>Use the same Windows display scaling on every monitor</b> (for example 100 %). If DCS measures your monitors differently from Windows, the app shows a warning and the exported displays would be offset.</li>
+<li><b>The primary monitor should be top-left</b>: no monitor above it (Windows, Settings › Display). DCS does not accept negative coordinates, so a display placed left of or above the primary monitor is refused.</li>
+<li>Start DCS <b>at least once</b> beforehand: the file <code>options.lua</code> must exist.</li></ul>
+<div class="tip">The screenshots in this manual were taken on a 5-monitor test PC: a 4K primary, a 1920×1080 on the right, two small 800×800 square screens under the 4K (behind physical MFDs) and a 1200×2000 portrait screen between them. The visible paths (<code>/tmp/…</code>) belong to the test bench; on Windows they are your own DCS folders.</div></section>
+<section><h1>Quick start in 3 steps</h1>
+<p>The step bar under the menu summarises the journey: <b>1 Detect</b>, <b>2 Adjust</b>, <b>3 Apply</b>. A finished step gets a green tick, and the text on the right tells you what to do next.</p>
+<figure class="narrow"><img src="img/en_welcome.png" alt=""><figcaption><b>Figure 1</b> — On first launch the welcome screen summarises the 3 steps. Click “Let's go”. It can be reopened with Help › Welcome screen.</figcaption></figure>
+<h2>1 · Detect</h2><p>The app finds your monitors and the DCS aircraft that have exportable displays on its own. <b>Nothing is placed for you</b>: only the cockpit view goes on the primary monitor, and the “Visible area of your monitors” assistant opens (next chapter). Then drag displays from “Unplaced” or click “Automatic layout”, which follows the roles you chose. If nothing is detected, check “DCS folders…” in the File menu.</p>
+<h2>2 · Adjust</h2><p>Look at the central diagram. Move or resize a display with the mouse if needed (aspect ratios are kept). A red alert at the bottom prevents applying until it is fixed.</p>
+<h2>3 · Apply</h2><p>Close DCS, then click “Apply to DCS” at the bottom right (or <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span>). A window lists what will be written; confirm. Then launch DCS and pick an aircraft.</p>
+<div class="row"><figure class="half"><img src="img/en_steps_start.png" alt=""><figcaption><b>Figure 2</b> — Before applying: “Detect” and “Adjust” are ticked, step 3 is still to do.</figcaption></figure><figure class="half"><img src="img/en_steps_done.png" alt=""><figcaption><b>Figure 3</b> — After applying: all 3 steps are ticked and the message reads “DCS is up to date with this layout. Launch DCS!”.</figcaption></figure></div>
+<div class="row"><figure class="half"><img src="img/en_applyconfirm.png" alt=""><figcaption><b>Figure 4</b> — Confirmation before writing: the three actions and the backup guarantee.</figcaption></figure><figure class="half"><img src="img/en_applied.png" alt=""><figcaption><b>Figure 5</b> — “Applied”: the file written, the DCS window size, and a note that the window position was realigned.</figcaption></figure></div>
+</section>
+<section><h1>Visible area and role of each monitor</h1>
+<p>At the first launch, then <b>every time a new monitor is detected</b>, the app goes through your monitors one by one. You can run it again at any time: <b>View › Visible area of the monitors…</b> or the button of the same name under the monitor list.</p>
+<p>For each monitor, a <b>green frame is drawn on the monitor itself</b> (like the RTT setup of BMS Glass):</p>
+<ul><li><b>Fit to screen</b>: you use 100 % of the monitor, nothing hides it.</li>
+<li><b>Custom</b>: a bezel (cockpit panel, MFD frame) hides the edges. Drag the hidden green edge inwards until it is <b>just visible</b>; or click an edge then use the arrows (<span class="kbd">Shift</span>: 10 px), <span class="kbd">Tab</span> goes to the next edge. The hidden part shows in red, each margin value is written along its edge.</li>
+<li><b>Role of this monitor</b>: Cockpit view, Left MFD, Right MFD, Centre MFD / MPCD, Left + right MFD (one wide screen for both), Secondary displays (TID, RWR, radios…), Do not use, or Auto (guessed from its shape).</li></ul>
+<figure class="wide"><img src="img/en_vis_overlay.png" alt=""><figcaption><b>Figure 6</b> — Primary monitor: the left edge is hidden by a 44 px bezel; the red band shows the hidden part.</figcaption></figure>
+<figure class="wide"><img src="img/en_vis_modal.png" alt=""><figcaption><b>Figure 7</b> — Small MFD screen (left): 22 px hidden at the top. On a small screen only “Next” is shown on it; the full settings are in the app window.</figcaption></figure>
+<p>“Done” saves and refits the displays already placed into their visible area. <b>Every later placement respects it</b>: automatic layout, double-click “fill the monitor”, drop from “Unplaced”, snapping, “Fix”. On the diagram the hidden part of a monitor is hatched red with a blue dashed line. The DCS window still covers the whole monitors. “Later” closes the assistant without changing anything else.</p>
+<h2>Roles in the monitor list</h2>
+<p>Each monitor's role can also be changed in “Detected monitors” (drop-down list right of the name). Without a role, the list shows what the monitor displays today (grey). <b>Automatic layout</b> then puts each DCS display on the monitor with the matching role: <code>LEFT_MFCD</code>, <code>F14_VDI</code>, <code>Shkval</code>… on the left MFD; <code>RIGHT_MFCD</code>, <code>F14_HSD</code>, <code>ABRIS</code>… on the right MFD; <code>CENTER_MFCD</code>/<code>AMPCD</code> on the MPCD; TID, RWR, radios on “Secondary displays”.</p>
+<figure class="narrow"><img src="img/en_roles.png" alt=""><figcaption><b>Figure 8</b> — DISPLAY4 = Left MFD and DISPLAY1 = Right MFD (screens plugged “the wrong way”): the automatic layout follows them.</figcaption></figure>
+<h2>Swap two monitors</h2>
+<p>MFD screens plugged the wrong way round (the right one ends up on the left)? Button <b>Swap two monitors…</b> under the list: pick the two monitors (by default the two secondary monitors that carry pictures) and click “Swap”. Everything on one goes to the other, at the same relative place, inside the visible area. <span class="kbd">Ctrl</span>+<span class="kbd">Z</span> undoes it; then click “Apply to DCS”.</p>
+<figure class="narrow"><img src="img/en_swap.png" alt=""><figcaption><b>Figure 9</b> — Swapping DISPLAY1 and DISPLAY4.</figcaption></figure>
+</section>
+<section><h1>The window explained</h1>
+<figure class="wide"><img src="img/en_overview.png" alt=""><figcaption><b>Figure 10</b> — Overview. A menu bar · B step bar · C left panel · D central canvas · E inspector (right panel) · F action bar at the bottom.</figcaption></figure>
+<h2>A · The menu bar</h2>
+<p><b>File</b>: Automatic layout, Import / Export configuration, Save only, Apply to DCS, DCS folders…, Backups and restore…, Quit. <b>Edit</b>: Undo, Redo, Place all on free monitors. <b>View</b>: Fit (re-centres the canvas), Re-detect monitors. <b>Help</b>: Manual (opens this document), Shortcuts, Welcome screen, About. On the right: the Export / Import buttons, the <em>DCS closed / DCS is running</em> pill and the language switch <b>FR | EN</b>.</p>
+<figure class="half"><img src="img/en_filemenu.png" alt=""><figcaption><b>Figure 11</b> — The File menu.</figcaption></figure>
+<h2>B · The step bar</h2><p>Detect, Adjust, Apply, with a help sentence. If a red alert exists, step 3 stays greyed and the text becomes “Fix the red alert at the bottom before applying.”.</p>
+<h2>C · The left panel</h2>
+</section>
+<section>
+<div class="row"><figure class="half"><img src="img/en_left1.png" alt=""><figcaption><b>Figure 12</b> — Top of the left panel. 1 Detected monitors · 2 Aircraft used · 3 Automatic layout.</figcaption></figure><figure class="half"><img src="img/en_left2.png" alt=""><figcaption><b>Figure 13</b> — The same panel scrolled down: end of the aircraft list, Unplaced, Load an existing DCS file.</figcaption></figure></div>
+<ul><li><span class="badge">1</span> <b>Detected monitors</b>: every Windows monitor with its size and current role (<em>Cockpit view, Left, Right, Center, Other display</em>) or <em>unused</em>. “Re-detect monitors” re-reads the setup (useful after plugging in a monitor).</li>
+<li><span class="badge">2</span> <b>Aircraft used</b>: tick the aircraft you fly (“All” / “None”). Each aircraft shows its number of displays; hover to see their names. The box “With the automatic layout, also place secondary displays (TID, radios…) on free monitors” only matters with the next button: tick it, then click “Automatic layout”.</li>
+<li><span class="badge">3</span> <b>Automatic layout</b>: cockpit view on the primary monitor, left/right displays on the small square monitors, the rest in “Unplaced”. Can be undone with <span class="kbd">Ctrl</span>+<span class="kbd">Z</span>.</li>
+<li><b>Unplaced</b>: displays DCS will not show until they are placed. See “Mouse and keyboard”.</li>
+<li><b>Load an existing DCS file</b>: see “Export, import…”.</li></ul>
+<h2>D · The central canvas</h2>
+<p>It shows your monitors (grey rectangles with name and size) and the exported displays placed on them. The dashed orange frame, labelled <em>DCS window width×height</em>, is the window DCS will create: the smallest area containing every placed display. Colours:</p>
+<p class="legend"><span class="dot" style="background:#2ee6a0"></span>green: cockpit view &nbsp; <span class="dot" style="background:#3ab8ff"></span>cyan: Left &nbsp; <span class="dot" style="background:#9a7dff"></span>violet: Right &nbsp; <span class="dot" style="background:#ffb020"></span>amber: Center &nbsp; <span class="dot" style="background:#8b97a3"></span>dashed grey: other displays. When the black background is on (see below), the secondary monitors that will get the black background appear darkened.</p>
+<p>Above it: “Undo”, “Redo”, zoom “-” / “+” with the percentage, “Fit” (re-centre) and “Shortcuts”. Under the canvas, a reminder of the mouse gestures.</p>
+<figure class="wide"><img src="img/en_canvas.png" alt=""><figcaption><b>Figure 14</b> — The canvas. 1 drag a display · 2 resize corner (aspect kept) · 3 amber frame = DCS window.</figcaption></figure>
+</section><section>
+<h2>E · The inspector (right panel)</h2>
+<p>With nothing selected it lists the “Exported displays”: click a name, or click the rectangle in the canvas. You can also “Add an exported display:” by typing a DCS name (letters, digits and _; example <code>F14_TID</code>). A selected display shows, top to bottom, its role, its names, then two sections: <b>Position</b> and <b>Shape</b>, and the closing buttons.</p>
+<div class="row"><figure class="half"><img src="img/en_inspector.png" alt=""><figcaption><b>Figure 15</b> — The inspector of a selected display.</figcaption></figure><div style="flex:1.2"><ul><li><span class="badge">1</span> the role (here <b>Left</b>).</li><li><span class="badge">2</span> <b>DCS names at this place</b>: each aircraft uses the one it knows; the × removes a name; you can add more.</li><li><span class="badge">3</span> <b>Position</b>: a cross of four arrows moves the display by the chosen <b>Step</b> (1, 10, 50 or 100 px); the round button in the middle is “Centre on its monitor”. “Size” <b>-</b> / <b>+</b> shrinks or grows by 5 % keeping the shape, around the centre.</li><li><span class="badge">4</span> “Stick to edge:” “Left”, “Top”, “Right”, “Bottom” puts the display against that edge of its monitor (size unchanged).</li><li><span class="badge">5</span> <b>x, y, width, height</b> in pixels (numeric fields).</li><li><span class="badge">6</span> <b>Shape</b>: the “Lock the shape” box shows the shape name (“Square 1:1”, “Rectangle 4:3”…). Ticked, a square stays square and a rectangle keeps its proportions when you use the corners, the wheel or the size buttons; unticked, you can distort the display.</li><li><span class="badge">7</span> “Aspect ratio…” (1:1, 4:3, 3:4, 5:4, 16:9, 16:10, 2:1, 3:1) and “Fill…” (pick a monitor: the display fills it as much as possible).</li><li><span class="badge">8</span> “Set aside” (sends it back to Unplaced; Delete key) and “Delete” (removes the display).</li><li><span class="badge">9</span> “Display list”: back to the list.</li></ul><p>The cockpit view has no names, no “Set aside” / “Delete” buttons: it normally covers the whole primary monitor.</p></div></div>
+<div class="row"><figure class="half"><img src="img/en_ratio.png" alt=""><figcaption><b>Figure 16</b> — “Aspect ratio…” menu (the list scrolls down to 3:1).</figcaption></figure><figure class="half"><img src="img/en_fill.png" alt=""><figcaption><b>Figure 17</b> — “Fill…” menu: one entry per monitor.</figcaption></figure></div>
+</section><section>
+<h2>F · The action bar</h2>
+<figure class="wide"><img src="img/en_bottombar.png" alt=""><figcaption><b>Figure 18</b> — 1 Black background · 2 only while DCS runs · 3 secondary monitors without a picture · 4 black background status · 5 DCS resolution · 6 current DCS state · 7 Save only · 8 Apply to DCS · 9 Advanced.</figcaption></figure>
+<ul><li><span class="badge">1</span> <b>Black background behind DCS (like Helios)</b>: puts a black background behind DCS on your secondary monitors. The DCS pictures stay on top. See the next chapter.</li>
+<li><span class="badge">2</span> “only while DCS runs” (ticked by default): the black background only appears while DCS is running.</li>
+<li><span class="badge">3</span> “also on secondary monitors without a picture”: also blackens monitors that have no exported display.</li>
+<li><span class="badge">4</span> the status: “black background on N secondary monitor(s) — keep the app open while flying”, “no secondary monitor in use: tick "also on secondary monitors without a picture"” or “waiting for DCS”.</li>
+<li><span class="badge">5</span> <b>DCS resolution</b>: the size of the window that will be written (here 3840 × 2960), always windowed (fullscreen off).</li>
+<li><span class="badge">6</span> <b>DCS now</b>: what <code>options.lua</code> contains today (resolution, setup, fullscreen), followed by <em>up to date</em> or “Apply” will update it.</li>
+<li><span class="badge">7</span> <b>Save only</b>: writes only the display file, without touching DCS settings. Works even while DCS is running.</li>
+<li><span class="badge">8</span> <b>Apply to DCS</b>: writes the file and sets <code>options.lua</code> and <code>appSettings.lua</code>. Backed up first.</li>
+<li><span class="badge">9</span> <b>Advanced</b>: name shown in the DCS list, file name (without .lua) and a preview of the generated Lua.</li></ul>
+<figure class="wide"><img src="img/en_advanced.png" alt=""><figcaption><b>Figure 19</b> — Advanced section unfolded.</figcaption></figure>
+<h3>The alerts</h3>
+<p>They appear above the bar. <b>Red = blocking</b> (Apply is greyed out); <b>amber = information</b> (you can still apply).</p>
+<table><tr><th>Alert</th><th>Colour</th><th>What to do</th></tr>
+<tr><td>"…" is left of or above the primary monitor: DCS does not accept that.</td><td>red</td><td>“Fix” or “Select”, then bring the display back onto a monitor.</td></tr>
+<tr><td>The main cockpit view is missing. · The DCS window would exceed 16384 pixels.</td><td>red</td><td>Restore the cockpit view; bring displays closer or remove some.</td></tr>
+<tr><td>"…" overflows a monitor or straddles two.</td><td>amber</td><td>“Fix” moves the display fully onto its monitor.</td></tr>
+<tr><td>A monitor is above the primary one…</td><td>amber</td><td>Put the primary monitor at the top in Windows.</td></tr>
+<tr><td>DCS does not measure your monitors like Windows…</td><td>amber</td><td>Same scaling (e.g. 100 %) on every monitor.</td></tr></table>
+<div class="row"><figure class="half"><img src="img/en_warn_overflow.png" alt=""><figcaption><b>Figure 20</b> — Amber alert “overflows a monitor” with its Fix and Select buttons.</figcaption></figure><figure class="half"><img src="img/en_warn_negative.png" alt=""><figcaption><b>Figure 21</b> — Red alert: Apply is greyed out and the reason is repeated next to the button.</figcaption></figure></div>
+<figure class="wide"><img src="img/en_warn_dpi.png" alt=""><figcaption><b>Figure 22</b> — Scaling alert (DCS measures the monitors differently from Windows).</figcaption></figure>
+</section>
+<section><h1>Mouse and keyboard</h1>
+<table><tr><th>Gesture</th><th>Effect</th></tr>
+<tr><td>Drag</td><td>Moves a display; it snaps to the monitor edges.</td></tr>
+<tr><td>Corner</td><td>Resizes keeping the aspect ratio (the opposite corner stays fixed).</td></tr>
+<tr><td><span class="kbd">Shift</span> + corner</td><td>Keeps the shape even when it is not locked. When "Lock the shape" is ticked, the shape is always kept.</td></tr>
+<tr><td><span class="kbd">Alt</span> + drag</td><td>Moves without snapping (pixel by pixel).</td></tr>
+<tr><td>Wheel</td><td>Grows / shrinks around the centre of the display (about 12 % per notch).</td></tr>
+<tr><td>Double-click</td><td>Fills the monitor (within the aspect ratio).</td></tr>
+<tr><td>Arrows</td><td>Move the selected display 1 px (<span class="kbd">Shift</span>: by the step chosen in the inspector, 10 px by default).</td></tr>
+<tr><td>Click a corner, then arrows</td><td>Resize from that corner (amber dot); the opposite corner stays put.</td></tr>
+<tr><td><span class="kbd">Del</span></td><td>Sets the selected display aside (back to Unplaced).</td></tr>
+<tr><td><span class="kbd">Esc</span></td><td>Drops the picked corner (back to moving), then deselects (and cancels the choice of an Unplaced chip).</td></tr>
+<tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Z</span> / <span class="kbd">Ctrl</span>+<span class="kbd">Y</span></td><td>Undo / Redo.</td></tr>
+<tr><td><span class="kbd">Ctrl</span>+<span class="kbd">S</span> / <span class="kbd">Ctrl</span>+<span class="kbd">O</span></td><td>Export / Import configuration.</td></tr>
+<tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Enter</span></td><td>Apply to DCS (opens the confirmation window, when applying is possible).</td></tr></table>
+<h2>Adjusting with the keyboard, corner by corner</h2>
+<p>For pixel-perfect adjustment without the mouse:</p>
+<ol><li>Click the display to select it: the <b>arrows</b> move it by 1 px, <span class="kbd">Shift</span> + arrow by the step chosen in the inspector.</li>
+<li>Click one of the <b>four corner dots</b>: it becomes a big <b>amber</b> dot. The arrows then move that corner only: the display grows or shrinks, the opposite corner stays put. If the shape is locked, the proportions are kept (left/right arrow: the width decides; up/down: the height).</li>
+<li><span class="kbd">Esc</span> (or a click in the middle of the display) goes back to moving. Each key press can be undone with <span class="kbd">Ctrl</span>+<span class="kbd">Z</span>.</li></ol>
+<div class="row"><figure class="half"><img src="img/en_keys_corner.png" alt=""><figcaption><b>Figure 23</b> — Bottom-right corner picked (amber dot): the arrows grow “Left” to the right and down.</figcaption></figure><figure class="half"><img src="img/en_keys_hint.png" alt=""><figcaption><b>Figure 24</b> — The inspector shows the mode: amber = resizing from a corner.</figcaption></figure></div>
+
+<p>The “Shortcuts” window (button above the canvas, or Help › Shortcuts) shows the same list. Keyboard shortcuts are inactive while you type in a field or while a dialog is open.</p>
+<figure class="half"><img src="img/en_shortcuts.png" alt=""><figcaption><b>Figure 25</b> — The Shortcuts window.</figcaption></figure>
+<h2>Placing the “Unplaced” displays</h2>
+<p>These displays (CENTER_MFCD, F14_TID, F14_DDD…) are optional: DCS does not show them until they are placed. Three ways to place them:</p>
+<ol><li><b>Drag</b> the chip onto a monitor in the canvas.</li><li><b>Click</b> the chip (it turns amber and a message reminds you), then <b>click a monitor</b>. <span class="kbd">Esc</span> cancels.</li><li>“Place all on free monitors” (also in Edit): spreads all unplaced displays over the unused monitors; if there are none, over the non-primary monitors. Otherwise the message “No free monitor” appears.</li></ol>
+<div class="row"><figure class="half"><img src="img/en_pick.png" alt=""><figcaption><b>Figure 26</b> — Chip F14_TID clicked (amber): now click a monitor.</figcaption></figure><figure class="half"><img src="img/en_placed.png" alt=""><figcaption><b>Figure 27</b> — Result: F14_TID sits on DISPLAY3 at 1080×1080 and the DCS window widens to 5760×2960.</figcaption></figure></div>
+</section>
+<section><h1>Black background behind DCS (like Helios)</h1>
+<p>When an exported display is smaller than its monitor, or other monitors are left free, Windows shows the wallpaper or leftover images around the DCS pictures. The <b>Black background behind DCS (like Helios)</b> box in the bottom bar fixes this.</p>
+<p>It puts real black windows <b>behind</b> every other window (just above the Windows wallpaper) on your secondary monitors. DCS draws its pictures (MFD, VDI, HSD…) <b>on top</b>: around them you see black instead of the wallpaper, just like with Helios. The mouse goes through this black background, and it never comes in front of DCS or of the app.</p>
+<figure class="wide"><img src="img/en_mask_real.png" alt=""><figcaption><b>Figure 28</b> — Test bench with a real window manager. Grey stands for the Windows wallpaper. The secondary monitors are black; the small clock stands for a DCS picture: it stays visible on top of the black.</figcaption></figure>
+<figure class="wide"><img src="img/en_mask_bar.png" alt=""><figcaption><b>Figure 29</b> — The bottom bar with the black background on: “black background on 4 secondary monitor(s) — keep the app open while flying”.</figcaption></figure>
+<ul><li>By default the black background only exists <b>while DCS is running</b> (“only while DCS runs”). Before that, the status says “waiting for DCS”.</li><li>“also on secondary monitors without a picture” also blackens monitors that have no exported display (here the portrait one). Without this option only the secondary monitors that carry a picture get the black background.</li><li>If no secondary monitor is in use, the status says “no secondary monitor in use”: then tick “also on secondary monitors without a picture”.</li></ul>
+<div class="warn"><b>The app must stay open while you fly</b> (minimised or behind DCS): the black background disappears when you close it.</div>
+<figure class="wide"><img src="img/en_bottom_wait.png" alt=""><figcaption><b>Figure 30</b> — “Waiting for DCS” status with the black background ticked.</figcaption></figure></section>
+<section><h1>Several aircraft on the same screens</h1>
+<p>Each DCS aircraft calls its exported displays by a different name: <code>F14_VDI</code> and <code>F14_HSD</code> for the F-14, <code>LEFT_MFCD</code> / <code>RIGHT_MFCD</code> for the A-10C or F/A-18C MFCDs, <code>Shkval</code> and <code>ABRIS</code> for the Ka-50, <code>MFDL</code> / <code>MFDR</code> for others. Instead of building one layout per aircraft, the app puts <b>several names at the same place</b>.</p>
+<p>In our example the <b>Left</b> display (the small square monitor on the left) carries four names: <code>F14_VDI</code>, <code>LEFT_MFCD</code>, <code>MFDL</code>, <code>Shkval</code>. When you start the F-14, DCS uses <code>F14_VDI</code> and ignores the others; with the Ka-50 it takes <code>Shkval</code>. The written file contains one line per name, all with the same coordinates.</p>
+<figure class="narrow"><img src="img/en_inspector.png" alt=""><figcaption><b>Figure 31</b> — The four names of the Left display in the inspector.</figcaption></figure>
+<ul><li>To <b>add</b> a name to a display: select it, type the name in the field (e.g. <code>F14_TID</code>) and click “Add”. Only letters, digits and _ are accepted: otherwise “Invalid name”.</li>
+<li>To <b>remove</b> a name: click the small × on its chip (“Remove this name”).</li>
+<li>Unticking an aircraft in “Aircraft used” (the tick box) and re-running “Automatic layout” avoids placing displays you do not need.</li></ul>
+<h2>Show only one aircraft's displays</h2><p>Click an aircraft's <b>name</b> in “Aircraft used”: the diagram then only shows its displays (with its names only), and “Unplaced” only its own. An amber banner says so; “Show all” or a new click on the name goes back to the full view. Handy to adjust one display when several overlap.</p>
+<figure class="wide"><img src="img/en_focus.png" alt=""><figcaption><b>Figure 32</b> — F-14A/B selected: only F14_VDI and F14_HSD are shown.</figcaption></figure></section>
+<section><h1>Apply to DCS: what gets written</h1>
+<p>After you confirm, the app does exactly this, in this order, with a backup before each change:</p>
+<ol><li><b>The display file</b> <code>Saved Games\DCS\Config\MonitorSetup\DDM_cockpit.lua</code> (the name can be changed in Advanced). It contains the <code>Center</code> view and one line per exported display name:
+<pre style="background:#f1f4f6;padding:6pt;font-size:8pt;border-radius:4px">Viewports = {
+  Center = { x = 0, y = 0, width = 3840, height = 2160, ... }
+}
+F14_VDI    = { x = 456,  y = 2160, width = 800, height = 800 }
+LEFT_MFCD  = { x = 456,  y = 2160, width = 800, height = 800 }
+F14_HSD    = { x = 2456, y = 2160, width = 800, height = 800 }
+RIGHT_MFCD = { x = 2456, y = 2160, width = 800, height = 800 }
+UIMainView = Viewports.Center</pre></li>
+<li><b>options.lua</b>: in the graphics section, only <code>multiMonitorSetup</code> (your file), <code>width</code> and <code>height</code> (the DCS window, here 3840 × 2960), <code>fullScreen = false</code> and <code>aspect</code> (here 1.297297). The rest of the file is kept.</li>
+<li><b>appSettings.lua</b> (DCS 2.8 and later remembers its window position): in <code>windowPlacement</code>, <code>x</code> and <code>y</code> at the top-left corner of the window (0, 0 = primary monitor; negative if pictures are left of or above it), <code>w</code> and <code>h</code> at its size. Only if the file exists and the value changes; the final dialog says so with “The DCS window position was realigned too.”.</li></ol>
+<p>Then <b>launch DCS</b> and pick an aircraft: the exported displays show on your monitors. In DCS the window is windowed, normally at position 0,0 (top-left of the primary monitor), and covers every monitor in use.</p>
+<div class="note"><b>Save only</b> writes just the display file; DCS only uses it if <code>multiMonitorSetup</code> points to it (which Apply does).</div>
+<h2>If the DCS window is not where it should be</h2>
+<ul><li>Check Windows scaling (same value on every monitor) and the matching amber alert.</li><li>Close DCS completely, then <b>apply again</b> with DCS closed.</li><li>Open <b>Help › Diagnostic</b>: the “DCS window” line compares the position remembered by DCS with the expected one.</li></ul></section>
+<section><h1>Automatic checks and diagnostic</h1>
+<p>Once the layout is applied, the app watches that DCS and Windows changed nothing, and can explain why a display would stay black.</p>
+<h2>Banner “Your DCS settings no longer match the last "Apply"”</h2>
+<p>This amber banner shows up on its own (checked every 3 seconds while DCS is closed) if, since your last “Apply”, without you touching the layout:</p>
+<ul><li>the DCS options changed (monitor setup, resolution or full screen): a <b>DCS update</b> or a setting changed in DCS;</li><li>the DDM monitor setup file was changed or deleted;</li><li>the monitor arrangement in Windows changed (monitor moved, unplugged, new resolution).</li></ul>
+<figure class="wide"><img src="img/en_drift.png" alt=""><figcaption><b>Figure 33</b> — The banner after DCS switched full screen back on.</figcaption></figure>
+<p><b>Apply again</b> opens the usual confirmation and rewrites everything (backup first). <b>Diagnostic</b> opens the list of checks. <b>Dismiss</b> hides the banner until the next launch. If Windows changed, check the layout first (or “Automatic layout”) before applying again.</p>
+<h2>Diagnostic: why is my display black?</h2>
+<p>Menu <b>Help › Diagnostic (black display?)</b>, or the banner button. The window compares what DCS will read at the next launch with your layout: Saved Games folder, setup selected in DCS, full screen, resolution, monitor setup file, remembered DCS window position, pictures on their monitors, Windows scaling, multiplayer compatibility. Green = fine, amber = to check, red = DCS will not display correctly, grey = information. “Read the files again” reruns the checks.</p>
+<figure class="wide"><img src="img/en_diag.png" alt="" style="max-width:62%"><figcaption><b>Figure 34</b> — Diagnostic: here full screen was switched back on, “Apply” fixes it.</figcaption></figure>
+<h2>Fine on protected servers (integrity check)</h2>
+<p>DDM only writes in <code>Saved Games</code> (monitor setup, options, window position) and changes <b>no aircraft file</b>: the integrity check (IC) of protected multiplayer servers is not affected. The green “fine on protected servers” badge confirms it as long as every placed display exists as is in your installed aircraft.</p>
+<figure class="wide"><img src="img/en_icbadge.png" alt="" style="max-width:62%"><figcaption><b>Figure 35</b> — The badge in the bottom bar.</figcaption></figure>
+<p>If you add a name that no installed aircraft exports, its tag turns amber in the inspector and an alert explains it: such a display needs an aircraft mod (a changed <code>init.lua</code>), which fails the integrity check of protected servers.</p>
+<h2>Monitors left of or above the primary monitor</h2>
+<p>You can put pictures on monitors left of or above the Windows primary monitor. DDM then starts the DCS window on the leftmost / topmost monitor in use, shifts every display in the DCS file and writes the window position (e.g. <code>x = -600</code>) in <code>appSettings.lua</code>. An amber alert says so; check the result at the first launch.</p>
+<figure class="wide"><img src="img/en_left.png" alt=""><figcaption><b>Figure 36</b> — “Left” on a monitor left of the primary one: the DCS window (amber dashes) starts at x = -600 and is 1800 × 1000.</figcaption></figure>
+<figure class="wide"><img src="img/en_left_warn.png" alt=""><figcaption><b>Figure 37</b> — The matching alert.</figcaption></figure>
+</section>
+<section><h1>Backups and restore</h1>
+<p>Menu <b>File › Backups and restore…</b>. Every action of the app (“Applied to DCS”, “Display file saved”, “Restore”) is a line with the date (in UTC) and the files it touched.</p>
+<div class="row"><figure class="half"><img src="img/en_history1.png" alt=""><figcaption><b>Figure 38</b> — After an apply: one line and its files.</figcaption></figure><figure class="half"><img src="img/en_history2.png" alt=""><figcaption><b>Figure 39</b> — After a restore: the restore is itself a line, so it can be undone.</figcaption></figure></div>
+<ul><li>“Undo this action” puts the files of that line back as before. For <code>options.lua</code> and <code>appSettings.lua</code>, <b>only the settings changed by the app come back</b>; your other DCS settings stay as they are. A file created by the app is deleted. The current state is itself backed up first: you can go back again.</li>
+<li>“Revert DCS to its original configuration”: every setting changed by the app gets its value from before its first run back, and the display files it created are deleted.</li>
+<li><b>Original backup</b>: at the very first launch the app copies your original DCS configuration (<code>options.lua</code>, <code>appSettings.lua</code>, <code>MonitorSetup</code> and all your <code>Config\Input</code> bindings) into <code>%APPDATA%\DCS-Display-Mapper\DCS-original-config_&lt;date&gt;</code>, with a README file. A window shows the exact path; reopen it with <b>File › Backup of the original configuration…</b> (“Open the folder” button). If the app had already changed files, their original versions (taken from the journal) are copied.</li>
+<li>“Backup folder” opens <code>Saved Games\DCS\Config\DCS-Display-Mapper\</code> (copies in <code>backups</code> and <code>journal.json</code>).</li></ul>
+<figure class="half"><img src="img/en_undoconfirm.png" alt=""><figcaption><b>Figure 40</b> — Confirmation of “Undo this action”.</figcaption></figure>
+<div class="note">Restoring does not change the layout shown in the app (“Restore done. Your on-screen layout is unchanged.”). To apply again, click Apply once more. DCS must be closed to restore, otherwise an error reminds you.</div></section>
+<section><h1>Export, import, load an existing DCS file</h1>
+<h2>Export / import a configuration (.ddmconfig)</h2>
+<p>“Export configuration…” (<span class="kbd">Ctrl</span>+<span class="kbd">S</span>, or the Export button) saves your layout and the list of your monitors in a <code>.ddmconfig</code> file. Handy to share with a squadron mate or to move to another PC. “Import configuration…” (<span class="kbd">Ctrl</span>+<span class="kbd">O</span>) loads it back; <span class="kbd">Ctrl</span>+<span class="kbd">Z</span> goes back.</p>
+<p>If the file was made for other monitors, the “Different monitors” window compares “In the file” and “Here” and offers:</p>
+<ul><li>“Adapt to my monitors”: re-places the displays on your monitors; those with no matching monitor go to “Unplaced” (a message says how many).</li><li>“Keep coordinates”: takes the values as they are (then check the alerts).</li><li>“Cancel”.</li></ul>
+<div class="row"><figure class="half"><img src="img/en_mismatch.png" alt=""><figcaption><b>Figure 41</b> — Configuration made for 3 monitors, loaded on a 5-monitor PC.</figcaption></figure><figure class="half"><img src="img/en_adapted.png" alt=""><figcaption><b>Figure 42</b> — Message after loading.</figcaption></figure></div>
+<h2>Load an existing DCS file</h2>
+<p>In the left panel, the drop-down “Load an existing DCS file” (“Choose…”) lists the <code>MonitorSetup</code> files of your Saved Games folder. Pick one, then confirm with “Load”: it replaces the current layout (<span class="kbd">Ctrl</span>+<span class="kbd">Z</span> to go back). Displays with identical coordinates are merged into one display with several names.</p>
+<div class="row"><figure class="half"><img src="img/en_importcombo.png" alt=""><figcaption><b>Figure 43</b> — The list of DCS files that can be loaded.</figcaption></figure><figure class="half"><img src="img/en_importconfirm.png" alt=""><figcaption><b>Figure 44</b> — Confirmation.</figcaption></figure></div>
+<p>Some files cannot be loaded (greyed entry; hover it to see why): computed values (formulas), multi-camera file, per-aircraft logic, no main view (Center), unreadable file.</p></section>
+<section><h1>DCS folders</h1>
+<p>Menu <b>File › DCS folders…</b>. Two folders are needed, each marked “valid folder” or “folder not found or wrong”:</p>
+<ul><li><b>“DCS install folder”</b>: where DCS World is installed (the app reads the aircraft list and their exportable displays there).</li><li><b>“DCS Saved Games folder”</b>: <code>Saved Games\DCS</code> or <code>Saved Games\DCS.openbeta</code>. The app finds it by itself thanks to the <code>dcs_variant.txt</code> file in the install folder.</li></ul>
+<p>“Browse…” opens the folder picker; “Save” validates and re-reads the aircraft (“Folders saved, aircraft rescanned”).</p>
+<figure class="half"><img src="img/en_folders.png" alt=""><figcaption><b>Figure 45</b> — The DCS folders window (test-bench paths).</figcaption></figure></section>
+<section><h1>HOTAS bindings (Bindings tab)</h1>
+<p>The <b>Bindings</b> button, top left next to <b>Displays</b>, opens the second module: your HOTAS bindings, stored by DCS in <code>Saved Games\DCS\Config\Input</code>. The module is independent: if it hit an error, it stops on its own with a message and a “Retry” button, without touching the Displays module.</p>
+<h2>The status banner</h2>
+<p>At the top, one sentence says whether all is well (“DCS finds all your plugged-in devices”) or how many <b>devices are lost</b>, with their names. Below: the date of the last backup and the DCS state. The <b>Repair…</b>, <b>Back up now</b> and <b>Reload</b> buttons (redo the inventory after plugging a device in or changing bindings in DCS) are always at hand. Three tabs follow: <b>My bindings</b>, <b>Repair</b>, <b>Backups</b>.</p>
+<div class="note"><b>Lost device?</b> Windows gives each controller an identifier (the GUID). After a reinstall, another USB port or an update, it may give a new one: DCS then no longer finds the bindings made with the old one. Nothing is erased, but they are unused until attached to the right device again: that is the repair.</div>
+<h2>My bindings</h2>
+<figure class="wide"><img src="img/en_bind_mine.png" alt=""><figcaption><b>Figure 46</b> — My bindings: aircraft on the left, devices as chips, button → function table.</figcaption></figure>
+<ul><li><b>Aircraft</b> (left): each aircraft where you changed bindings, with a readable name (F/A-18C Hornet rather than FA-18C_hornet). The grey number is how many bindings you made; an amber <b style="color:#b07a10">!</b> flags a lost device in that aircraft.</li>
+<li><b>Chips</b>: one device per chip, with its number of bindings. Green: plugged in. Amber: lost. Grey: not plugged in. Blue: keyboard, mouse, head tracking. An amber banner reminds you that a lost device no longer works in DCS, with a <b>Repair…</b> button.</li>
+<li><b>The table</b>: for each button or axis (Button 5, X axis, Hat 1 up…), the function in the aircraft and the modifier if any. Axes are blue, listed first. A struck-through line is a DCS default binding you removed. <b>Search</b> filters by function or button.</li></ul>
+<p>Only your changes from the DCS default bindings are shown: that is all DCS stores. This tab is <b>read only</b>; to change a binding, still use DCS (Options › Controls). Editing comes in a later version.</p>
+<h2>Repairing a lost device</h2>
+<p>The <b>Repair</b> tab shows one card per lost device: how many buttons and axes it had, and in which aircraft (the old GUID is under “Technical details”).</p>
+<ol><li><b>Pick the plugged-in device.</b> If only one has the same name, it is already ticked (“It is most likely this device”). If several do (two Cougar MFDs, two rudders…), each has a short number (n° …000A): pick one, or click <b>Identify by pressing a button</b> and press a button on the right device within 20 seconds. “Pick another device…” lets you take one with another name (renamed by a Windows driver or firmware); a warning reminds you.</li>
+<li><b>See what will change</b>: the list aircraft by aircraft. “Moved as is” when nothing exists yet for the new GUID; “merged” when DCS already created bindings for it (you rebound a button in the meantime). Duplicate commands are listed in amber; the <b>On duplicates, keep the old binding</b> box (ticked by default) decides which one stays. Modifiers (modifiers.lua) are updated too.</li>
+<li><b>Repair</b> (DCS closed): a “before repair” backup is made first, then the files are attached to the new GUID in every aircraft. Restart DCS to check.</li>
+<li>If you don't like the result: <b>Undo the repair</b> puts everything back exactly as before.</li></ol>
+<div class="row"><figure class="half"><img src="img/en_bind_press.png" alt=""><figcaption><b>Figure 47</b> — Two devices with the same name: identify by pressing a button.</figcaption></figure><figure class="half"><img src="img/en_bind_preview.png" alt=""><figcaption><b>Figure 48</b> — What will change: two aircraft moved as is, one merge with a duplicate.</figcaption></figure></div>
+<figure class="wide"><img src="img/en_bind_repaired.png" alt=""><figcaption><b>Figure 49</b> — After the repair: the banner counts one lost device less, “Undo the repair” stays available.</figcaption></figure>
+<p>Devices <b>not plugged in</b> are listed apart, folded: if they are just unplugged there is nothing to do, DCS finds their bindings again as soon as they are plugged back in. Only repair if the hardware was replaced or renamed.</p>
+<h2>Backups</h2>
+<p>A backup is a zip copy of the whole <code>Config\Input</code> folder, stored in <code>Saved Games\DCS\Config\DCS-Display-Mapper\input-snapshots</code>.</p>
+<ol><li><b>Back up now</b>: before a Windows reinstall, a DCS update or a hardware change.</li>
+<li><b>Restore</b> (DCS closed): a confirmation shows the date and number of files; the current state is backed up first (“before restore”), then <code>Config\Input</code> becomes exactly as on that date.</li>
+<li><b>Export…</b> copies the backup where you want (USB stick, other PC); <b>Import…</b> adds it to the list (“imported”). A zip with unsafe paths is refused.</li></ol>
+<figure class="wide"><img src="img/en_bind_backups.png" alt=""><figcaption><b>Figure 50</b> — Backups and operation history (automatic backup before a repair).</figcaption></figure>
+<p>The <b>history</b> on the right lists every backup, restore, repair, export and import, with the time.</p>
+<h2>Procedure: after reinstalling Windows</h2>
+<ol><li>Close DCS, plug in all your devices, open the <b>Bindings</b> tab.</li><li>The banner says how many devices are lost: click <b>Back up now</b>, then <b>Repair…</b>.</li><li>For each card, check the ticked device (or identify it with a press), click <b>See what will change</b>, then <b>Repair</b>.</li><li>Start DCS and check one or two controls. If something is wrong: <b>Undo the repair</b>, or restore the “before repair” backup.</li></ol>
+</section>
+<section><h1>Troubleshooting and FAQ</h1>
+<h3>1. “Apply to DCS” is greyed out</h3>
+<p>Hover the button: the reason is shown, and also next to it. Causes: <b>DCS is running</b> (“Close DCS before applying.”, and the pill at the top right turns amber “DCS is running”); Saved Games folder not found; or a <b>red alert</b> to fix. As soon as DCS is closed the button re-enables by itself.</p>
+<div class="row"><figure class="half"><img src="img/en_running_top.png" alt=""><figcaption><b>Figure 51</b> — “DCS is running” pill.</figcaption></figure><figure class="half"><img src="img/en_running_bottom.png" alt=""><figcaption><b>Figure 52</b> — Apply greyed out with the reason shown.</figcaption></figure></div>
+<h3>2. Nothing shows on the small screens in DCS</h3>
+<ul><li>The aircraft must <b>export</b> those displays: check it is ticked in “Aircraft used” and listed with a number of displays.</li><li>The DCS name of the display must be the one the aircraft knows (see “Several aircraft”).</li><li>DCS must not be fullscreen: the app sets <code>fullScreen = false</code>; check that “DCS now” says “up to date”.</li><li>Check that the right <code>Saved Games</code> folder is used (DCS or DCS.openbeta).</li></ul>
+<h3>3. I see the Windows wallpaper around an exported display</h3><p>Tick “Black background behind DCS (like Helios)” in the bottom bar (the app must stay open while flying), and “also on secondary monitors without a picture” to blacken unused monitors too. If no black background appears, check the status: “waiting for DCS” goes away as soon as DCS runs, or untick “only while DCS runs”.</p>
+<h3>4. The pictures are offset</h3><p>Windows scaling differs between monitors (alert “DCS does not measure your monitors like Windows”). Use the same value (e.g. 100 %) on every monitor, sign out/in if Windows asks, then apply again with DCS closed.</p>
+<h3>5. “… overflows a monitor or straddles two”</h3><p>Click “Fix”: the display goes fully back onto its monitor. “Select” selects it so you can adjust it by hand.</p>
+<h3>6. “Some pictures are left of or above the primary monitor”</h3><p>No longer an error: DDM shifts the DCS window and the displays (see “Automatic checks and diagnostic”). Check at the first DCS launch; if the window is misplaced, apply again with DCS closed.</p>
+<h3>7. An aircraft is not in the list</h3><p>It is only listed if it has exportable displays in your DCS install. Check the install folder (DCS folders…), then “Re-detect monitors”. Some modules (compiled scripts or different folder layouts) may not be read: then add the display's DCS name by hand (“Add an exported display:”).</p>
+<h3>8. How do I go back to the base configuration?</h3><p><b>DCS side</b>: File › Backups and restore… › “Revert DCS to its original configuration” (DCS closed): every setting the app changed gets back the value it had before the app's first run and its monitor setup files are deleted. For a single step: “Undo this action” on the line you want. <b>Layout side</b>: <span class="kbd">Ctrl</span>+<span class="kbd">Z</span>, or “Automatic layout” to start again from the roles. To start the app from scratch (first launch, assistant included), close it and delete <code>%APPDATA%\DCS-Display-Mapper\config.json</code>.</p>
+<h3>9. Where are the app's settings?</h3><p>In <code>%APPDATA%\DCS-Display-Mapper\config.json</code> (language, folders, last layout). Deleting this file resets the app; it changes nothing in DCS.</p>
+<h3>10. I quit without applying</h3><p>The app asks “Quit?”: the layout was not applied to DCS, but it is kept for next time.</p>
+<h3>11. My file name is refused</h3><p>The name must be valid for Windows, not reserved, and different from the files shipped with DCS (“This is the name of a file shipped with DCS: pick another one.”).</p></section>
+<section><h1>Support</h1><ul><li><b>Support the project (Ko-fi)</b>: <a href="https://ko-fi.com/fabianfuchs">https://ko-fi.com/fabianfuchs</a></li><li><b>Join the Discord (support, bugs, ideas)</b> — “Cross-Tell Sim Companion”: <a href="https://discord.gg/DM8kzF3gJE">https://discord.gg/DM8kzF3gJE</a></li></ul><p>Both links are also in the <b>Help</b> menu and in the <b>About</b> window.</p></section>
+<section><h1>Cheat sheet</h1>
+<ol><li>Close DCS. Start <code>DCS-Display-Mapper.exe</code>.</li><li>Check the canvas; adjust with the mouse; fix red alerts.</li><li>“Apply to DCS” → confirm.</li><li>Launch DCS, pick your aircraft.</li><li>Trouble? File › Backups and restore… › “Undo this action”.</li></ol>
+<table><tr><th>I want to…</th><th>I do…</th></tr>
+<tr><td>Move a display</td><td>Drag (Alt = no snapping) or arrows (1 px, Shift = the step); click a corner + arrows = resize</td></tr>
+<tr><td>Resize</td><td>Corner (shape kept if locked), Shift + corner (keeps the shape), wheel</td></tr>
+<tr><td>Fill a monitor</td><td>Double-click, or “Fill…”</td></tr>
+<tr><td>Remove a display from the canvas</td><td>Del / “Set aside”</td></tr>
+<tr><td>Place an “Unplaced” display</td><td>Drag the chip, or click chip then click monitor</td></tr>
+<tr><td>Undo / Redo</td><td>Ctrl+Z / Ctrl+Y</td></tr>
+<tr><td>Share my layout</td><td>Ctrl+S (.ddmconfig); the other person presses Ctrl+O</td></tr>
+<tr><td>Write without touching DCS settings</td><td>“Save only”</td></tr>
+<tr><td>Centre / stick a display to its monitor</td><td>Round button in the arrow cross / “Stick to edge:”</td></tr>
+<tr><td>Hide the wallpaper around the pictures</td><td>“Black background behind DCS (like Helios)” (keep the app open)</td></tr>
+<tr><td>Back up my HOTAS bindings</td><td>Bindings tab › “Back up now”</td></tr>
+<tr><td>See which controllers lost their bindings</td><td>Bindings tab: top banner and amber chips</td></tr>
+<tr><td>Reattach a lost controller's bindings</td><td>Bindings tab › Repair › See what will change › Repair</td></tr>
+<tr><td>Set the visible part of a monitor (bezel)</td><td>View › Visible area of the monitors…</td></tr>
+<tr><td>Give a monitor a role (left MFD…)</td><td>Detected monitors › list right of the name</td></tr>
+<tr><td>MFD screens plugged the wrong way</td><td>Swap two monitors…</td></tr>
+<tr><td>See only one aircraft's displays</td><td>Click its name in “Aircraft used”</td></tr>
+<tr><td>Revert DCS to its base configuration</td><td>File › Backups and restore › Revert to the original configuration</td></tr>
+<tr><td>Understand a black display</td><td>Help › Diagnostic (black display?)</td></tr>
+<tr><td>DCS changed my settings (update)</td><td>Amber banner › “Apply again”</td></tr>
+<tr><td>Put everything back as before</td><td>“Revert DCS to its original configuration”</td></tr></table></section></body></html>
