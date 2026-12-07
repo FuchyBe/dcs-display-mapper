@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3 — 2026-12-07
+
+- Shared frames can be split: "detach" next to each display name gives it its own frame (e.g. the F-14 VDI on the main screen, the ABRIS on a central tablet) while the others stay put. Also "Split every display of this frame", Edit › "Split all shared displays", and a "One frame per display (no sharing)" option for the automatic layout.
+- A frame holding a single display is named after it (F14_VDI) instead of its role.
+- Visible area, keep-proportions mode: the top-left corner is no longer blocked when the frame touches the right or bottom edge; the frame shrinks instead. Label: "Keep the display's proportions". (Fix that missed the 0.6.2 release.)
+
 ## 0.6.2 — 2026-12-07
 
 Visible area of the monitors:
