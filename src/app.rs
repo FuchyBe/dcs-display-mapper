@@ -125,6 +125,65 @@ pub struct VisWizard {
     layout_before: Layout,
 }
 
+/// Direction of an arrow button.
+#[derive(Clone, Copy)]
+enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// A small button with a painted triangle (no font glyph needed). Returns how many steps to apply
+/// this frame: 1 on press, then repeats while held. Shift gives steps of 10.
+fn step_button(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, dir: Option<Dir>, text: &str, tip: &str) -> i32 {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 24.0), egui::Sense::click_and_drag());
+    let resp = resp.on_hover_text(tip);
+    let vis = ui.style().interact(&resp);
+    ui.painter().rect(rect, CornerRadius::same(5), vis.bg_fill, vis.bg_stroke, egui::StrokeKind::Inside);
+    let c = rect.center();
+    let col = vis.fg_stroke.color;
+    let pts = match dir {
+        Some(Dir::Left) => vec![c + vec2(-5.0, 0.0), c + vec2(4.0, -6.0), c + vec2(4.0, 6.0)],
+        Some(Dir::Right) => vec![c + vec2(5.0, 0.0), c + vec2(-4.0, -6.0), c + vec2(-4.0, 6.0)],
+        Some(Dir::Up) => vec![c + vec2(0.0, -5.0), c + vec2(-6.0, 4.0), c + vec2(6.0, 4.0)],
+        Some(Dir::Down) => vec![c + vec2(0.0, 5.0), c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)],
+        None => vec![],
+    };
+    if pts.is_empty() {
+        ui.painter().text(c, Align2::CENTER_CENTER, text, FontId::proportional(17.0), col);
+    } else {
+        ui.painter().add(Shape::convex_polygon(pts, col, Stroke::NONE));
+    }
+    // press = one step at once; held = repeat after 0.35 s, every 0.04 s
+    let key = egui::Id::new(("step", id));
+    let now = ui.input(|i| i.time);
+    let down = resp.is_pointer_button_down_on();
+    let mut steps = 0;
+    let state: Option<(f64, f64)> = ui.data(|d| d.get_temp(key));
+    match (down, state) {
+        (true, None) => {
+            steps = 1;
+            ui.data_mut(|d| d.insert_temp(key, (now, now)));
+        }
+        (true, Some((start, last))) => {
+            if now - start > 0.35 && now - last > 0.04 {
+                steps = 1;
+                ui.data_mut(|d| d.insert_temp(key, (start, now)));
+            }
+            ui.ctx().request_repaint();
+        }
+        (false, Some(_)) => ui.data_mut(|d| d.remove::<(f64, f64)>(key)),
+        // press and release inside one frame (fast click, touchpad tap): never seen as "down"
+        (false, None) if resp.clicked() => steps = 1,
+        _ => {}
+    }
+    if steps > 0 && ui.input(|i| i.modifiers.shift) {
+        steps = 10;
+    }
+    steps
+}
+
 fn dashed_rect(p: &egui::Painter, r: Rect, st: Stroke) {
     let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     for w in pts.windows(2) {
@@ -249,7 +308,7 @@ impl App {
             if let Some(m) = self.env.monitors.iter().find(|m| &m.name == n) {
                 let k = model::monitor_key(m);
                 if !self.cfg.visible.iter().any(|a| a.key == k) {
-                    self.cfg.visible.push(model::VisibleArea { key: k, custom: false, margins: [0; 4] });
+                    self.cfg.visible.push(model::VisibleArea { key: k, custom: false, margins: [0; 4], lock: false });
                 }
             }
         }
@@ -259,7 +318,7 @@ impl App {
     fn vis_area_mut(&mut self, m: &Monitor) -> &mut model::VisibleArea {
         let k = model::monitor_key(m);
         let i = self.cfg.visible.iter().position(|a| a.key == k).unwrap_or_else(|| {
-            self.cfg.visible.push(model::VisibleArea { key: k, custom: false, margins: [0; 4] });
+            self.cfg.visible.push(model::VisibleArea { key: k, custom: false, margins: [0; 4], lock: false });
             self.cfg.visible.len() - 1
         });
         &mut self.cfg.visible[i]
@@ -300,23 +359,70 @@ impl App {
             self.vis_area_mut(m).custom = custom;
         }
         if custom {
-            let mut mg = a.margins;
-            egui::Grid::new(("vis_grid", &m.name)).num_columns(4).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                for (i, k) in ["vis_left", "vis_top", "vis_right", "vis_bottom"].iter().enumerate() {
-                    ui.label(self.t(k));
-                    let max = if i % 2 == 0 { m.w / 3 } else { m.h / 3 };
-                    ui.add(egui::DragValue::new(&mut mg[i]).range(0..=max).suffix(" px").speed(1.0));
-                    if i % 2 == 1 {
+            let mut lock = a.lock;
+            ui.checkbox(&mut lock, RichText::new(self.t("vis_lock")).size(13.0)).on_hover_text(self.t("vis_lock_tip"));
+            if lock != a.lock {
+                let am = self.vis_area_mut(m);
+                if lock {
+                    am.lock_now(m);
+                } else {
+                    am.lock = false;
+                }
+            }
+            let a = self.vis_area_mut(m).clone();
+            let tip = self.t("vis_step_tip").to_string();
+            if a.lock {
+                let (x, y, w, h) = a.rect(m);
+                let (mut nx, mut ny, mut nw) = (x, y, w);
+                egui::Grid::new(("vis_lgrid", &m.name)).num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
+                    ui.label(self.t("vis_corner"));
+                    ui.horizontal(|ui| {
+                        nx -= step_button(ui, ("cx-", &m.name), Some(Dir::Left), "", &tip);
+                        nx += step_button(ui, ("cx+", &m.name), Some(Dir::Right), "", &tip);
+                        ny -= step_button(ui, ("cy-", &m.name), Some(Dir::Up), "", &tip);
+                        ny += step_button(ui, ("cy+", &m.name), Some(Dir::Down), "", &tip);
+                        ui.add(egui::DragValue::new(&mut nx).range(0..=m.w).prefix("x ").suffix(" px").speed(1.0));
+                        ui.add(egui::DragValue::new(&mut ny).range(0..=m.h).prefix("y ").suffix(" px").speed(1.0));
+                    });
+                    ui.end_row();
+                    ui.label(self.t("vis_size"));
+                    ui.horizontal(|ui| {
+                        nw -= step_button(ui, ("sz-", &m.name), None, "-", &tip);
+                        nw += step_button(ui, ("sz+", &m.name), None, "+", &tip);
+                        ui.add(egui::DragValue::new(&mut nw).range(0..=m.w).suffix(" px").speed(1.0));
+                        ui.label(RichText::new(format!("× {h} px")).monospace().color(MUTED));
+                    });
+                    ui.end_row();
+                });
+                if (nx, ny, nw) != (x, y, w) {
+                    self.vis_area_mut(m).set_locked(m, nx, ny, nw);
+                }
+            } else {
+                let mut mg = a.margins;
+                egui::Grid::new(("vis_grid", &m.name)).num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                    // each edge: the arrows move it on screen; the value is the hidden band in pixels
+                    let rows: [(&str, Dir, Dir, i32); 4] = [("vis_left", Dir::Left, Dir::Right, 1), ("vis_top", Dir::Up, Dir::Down, 1), ("vis_right", Dir::Left, Dir::Right, -1), ("vis_bottom", Dir::Up, Dir::Down, -1)];
+                    for (i, (k, d1, d2, sign)) in rows.iter().enumerate() {
+                        ui.label(self.t(k));
+                        ui.horizontal(|ui| {
+                            let a1 = step_button(ui, ("e1", i, &m.name), Some(*d1), "", &tip);
+                            let a2 = step_button(ui, ("e2", i, &m.name), Some(*d2), "", &tip);
+                            mg[i] += sign * (a2 - a1);
+                            let max = if i % 2 == 0 { m.w / 3 } else { m.h / 3 };
+                            ui.add(egui::DragValue::new(&mut mg[i]).range(0..=max).suffix(" px").speed(1.0));
+                            mg[i] = mg[i].clamp(0, max);
+                        });
                         ui.end_row();
                     }
+                });
+                if mg != a.margins {
+                    self.vis_area_mut(m).margins = mg;
                 }
-            });
-            if mg != a.margins {
-                self.vis_area_mut(m).margins = mg;
             }
             let v = model::visible_monitors(std::slice::from_ref(m), &self.cfg.visible)[0].clone();
             ui.label(RichText::new(self.tf("vis_result", &[&format!("{} × {}", v.w, v.h)])).color(CYAN).monospace());
-            ui.label(RichText::new(self.t("vis_how")).size(12.0).color(MUTED));
+            let how = if self.vis_area_mut(m).lock { "vis_how_lock" } else { "vis_how" };
+            ui.label(RichText::new(self.t(how)).size(12.0).color(MUTED));
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -398,115 +504,158 @@ impl App {
                 p.line_segment([pos2(vr.left(), gy), pos2(vr.right(), gy)], Stroke::new(1.0, Color32::from_white_alpha(10)));
                 gy += 40.0;
             }
-            // the four edges: what you see of them tells you whether they are hidden
-            let (sel, drag) = self.vis.as_ref().map(|w| (w.edge, w.drag)).unwrap_or((None, None));
-            let edges = [
-                [vr.left_top(), vr.left_bottom()],
-                [vr.left_top(), vr.right_top()],
-                [vr.right_top(), vr.right_bottom()],
-                [vr.left_bottom(), vr.right_bottom()],
-            ];
-            for (i, e) in edges.iter().enumerate() {
-                let col = if sel == Some(i) || drag == Some(i) { AMBER } else { ACCENT };
-                let off = match i {
-                    0 => vec2(2.0, 0.0),
-                    1 => vec2(0.0, 2.0),
-                    2 => vec2(-2.0, 0.0),
-                    _ => vec2(0.0, -2.0),
-                };
-                p.line_segment([e[0] + off, e[1] + off], Stroke::new(4.0, col));
-            }
-            // corner ticks + margin values
-            for (i, k) in ["vis_left", "vis_top", "vis_right", "vis_bottom"].iter().enumerate() {
-                let c = match i {
-                    0 => pos2(vr.left() + 14.0, vr.center().y),
-                    1 => pos2(vr.center().x, vr.top() + 14.0),
-                    2 => pos2(vr.right() - 14.0, vr.center().y),
-                    _ => pos2(vr.center().x, vr.bottom() - 14.0),
-                };
-                let al = match i {
-                    0 => Align2::LEFT_CENTER,
-                    1 => Align2::CENTER_TOP,
-                    2 => Align2::RIGHT_CENTER,
-                    _ => Align2::CENTER_BOTTOM,
-                };
-                p.text(c, al, format!("{} {} px", self.t(k), mg[i]), FontId::proportional(14.0), if sel == Some(i) { AMBER } else { Color32::from_rgb(0x9F, 0xE8, 0xC8) });
-            }
-            // mouse: drag an edge, click to pick it for the arrow keys
-            let resp = ui.interact(r, egui::Id::new("vis_bg"), egui::Sense::click_and_drag());
-            let near = |pt: Pos2| -> Option<usize> {
-                let d = [(pt.x - vr.left()).abs(), (pt.y - vr.top()).abs(), (pt.x - vr.right()).abs(), (pt.y - vr.bottom()).abs()];
-                let (i, best) = d.iter().enumerate().fold((0, f32::MAX), |acc, (i, &v)| if v < acc.1 { (i, v) } else { acc });
-                (best < 26.0).then_some(i)
-            };
-            if let Some(pt) = resp.hover_pos() {
-                if let Some(i) = self.vis.as_ref().and_then(|w| w.drag).or(near(pt)) {
-                    ui.ctx().set_cursor_icon(if i % 2 == 0 { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
+            if a.custom && a.lock {
+                // locked proportions: one frame, its top-left corner is the anchor
+                p.rect_stroke(vr.shrink(2.0), CornerRadius::ZERO, Stroke::new(4.0, ACCENT), egui::StrokeKind::Middle);
+                p.circle_filled(vr.left_top() + vec2(10.0, 10.0), 9.0, AMBER);
+                let (x, y, w, h) = a.rect(&m);
+                p.text(vr.left_top() + vec2(26.0, 4.0), Align2::LEFT_TOP, format!("x {x}  y {y}"), FontId::proportional(14.0), AMBER);
+                p.text(pos2(vr.center().x, vr.bottom() - 14.0), Align2::CENTER_BOTTOM, format!("{w} × {h} px"), FontId::proportional(14.0), Color32::from_rgb(0x9F, 0xE8, 0xC8));
+            } else {
+                // the four edges: what you see of them tells you whether they are hidden
+                let (sel, drag) = self.vis.as_ref().map(|w| (w.edge, w.drag)).unwrap_or((None, None));
+                let edges = [
+                    [vr.left_top(), vr.left_bottom()],
+                    [vr.left_top(), vr.right_top()],
+                    [vr.right_top(), vr.right_bottom()],
+                    [vr.left_bottom(), vr.right_bottom()],
+                ];
+                for (i, e) in edges.iter().enumerate() {
+                    let col = if sel == Some(i) || drag == Some(i) { AMBER } else { ACCENT };
+                    let off = match i {
+                        0 => vec2(2.0, 0.0),
+                        1 => vec2(0.0, 2.0),
+                        2 => vec2(-2.0, 0.0),
+                        _ => vec2(0.0, -2.0),
+                    };
+                    p.line_segment([e[0] + off, e[1] + off], Stroke::new(4.0, col));
+                }
+                // corner ticks + margin values
+                for (i, k) in ["vis_left", "vis_top", "vis_right", "vis_bottom"].iter().enumerate() {
+                    let c = match i {
+                        0 => pos2(vr.left() + 14.0, vr.center().y),
+                        1 => pos2(vr.center().x, vr.top() + 14.0),
+                        2 => pos2(vr.right() - 14.0, vr.center().y),
+                        _ => pos2(vr.center().x, vr.bottom() - 14.0),
+                    };
+                    let al = match i {
+                        0 => Align2::LEFT_CENTER,
+                        1 => Align2::CENTER_TOP,
+                        2 => Align2::RIGHT_CENTER,
+                        _ => Align2::CENTER_BOTTOM,
+                    };
+                    p.text(c, al, format!("{} {} px", self.t(k), mg[i]), FontId::proportional(14.0), if sel == Some(i) { AMBER } else { Color32::from_rgb(0x9F, 0xE8, 0xC8) });
                 }
             }
-            if resp.drag_started() {
-                let e = resp.interact_pointer_pos().and_then(near);
-                if let Some(w) = self.vis.as_mut() {
-                    w.drag = e;
-                    if e.is_some() {
+            // mouse: drag an edge, click to pick it for the arrow keys
+            let locked = a.custom && a.lock;
+            if locked {
+                // drag anywhere: the frame follows; arrows move it, + / - resize (Shift: 10 px)
+                let resp = ui.interact(r, egui::Id::new("vis_bg"), egui::Sense::drag());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::Move);
+                }
+                let (x, y, w, _) = a.rect(&m);
+                let (mut nx, mut ny, mut nw) = (x, y, w);
+                if resp.dragged() {
+                    let d = resp.drag_delta();
+                    let acc_id = egui::Id::new(("vis_acc", &m.name));
+                    let mut acc: egui::Vec2 = ui.data(|dd| dd.get_temp(acc_id)).unwrap_or_default();
+                    acc += vec2(d.x / r.width() * m.w as f32, d.y / r.height() * m.h as f32);
+                    let (ix, iy) = (acc.x.trunc() as i32, acc.y.trunc() as i32);
+                    nx += ix;
+                    ny += iy;
+                    acc -= vec2(ix as f32, iy as f32);
+                    ui.data_mut(|dd| dd.insert_temp(acc_id, acc));
+                }
+                ui.ctx().input(|i| {
+                    let st = if i.modifiers.shift { 10 } else { 1 };
+                    if i.key_pressed(egui::Key::ArrowLeft) { nx -= st }
+                    if i.key_pressed(egui::Key::ArrowRight) { nx += st }
+                    if i.key_pressed(egui::Key::ArrowUp) { ny -= st }
+                    if i.key_pressed(egui::Key::ArrowDown) { ny += st }
+                    if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) { nw += st }
+                    if i.key_pressed(egui::Key::Minus) { nw -= st }
+                });
+                if (nx, ny, nw) != (x, y, w) {
+                    self.vis_area_mut(&m).set_locked(&m, nx, ny, nw);
+                }
+            } else {
+                let resp = ui.interact(r, egui::Id::new("vis_bg"), egui::Sense::click_and_drag());
+                let near = |pt: Pos2| -> Option<usize> {
+                    let d = [(pt.x - vr.left()).abs(), (pt.y - vr.top()).abs(), (pt.x - vr.right()).abs(), (pt.y - vr.bottom()).abs()];
+                    let (i, best) = d.iter().enumerate().fold((0, f32::MAX), |acc, (i, &v)| if v < acc.1 { (i, v) } else { acc });
+                    (best < 26.0).then_some(i)
+                };
+                if let Some(pt) = resp.hover_pos() {
+                    if let Some(i) = self.vis.as_ref().and_then(|w| w.drag).or(near(pt)) {
+                        ui.ctx().set_cursor_icon(if i % 2 == 0 { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
+                    }
+                }
+                if resp.drag_started() {
+                    let e = resp.interact_pointer_pos().and_then(near);
+                    if let Some(w) = self.vis.as_mut() {
+                        w.drag = e;
+                        if e.is_some() {
+                            w.edge = e;
+                        }
+                    }
+                }
+                if let (Some(i), Some(pt)) = (self.vis.as_ref().and_then(|w| w.drag), resp.interact_pointer_pos()) {
+                    if resp.dragged() {
+                        let v = match i {
+                            0 => to_px(pt.x, true),
+                            1 => to_px(pt.y, false),
+                            2 => m.w as f32 - to_px(pt.x, true),
+                            _ => m.h as f32 - to_px(pt.y, false),
+                        };
+                        let max = if i % 2 == 0 { m.w / 3 } else { m.h / 3 };
+                        let a = self.vis_area_mut(&m);
+                        a.custom = true;
+                        a.margins[i] = (v.round() as i32).clamp(0, max);
+                    }
+                }
+                if resp.drag_stopped() {
+                    if let Some(w) = self.vis.as_mut() {
+                        w.drag = None;
+                    }
+                }
+                if resp.clicked() {
+                    let e = resp.interact_pointer_pos().and_then(near);
+                    if let Some(w) = self.vis.as_mut() {
                         w.edge = e;
                     }
                 }
-            }
-            if let (Some(i), Some(pt)) = (self.vis.as_ref().and_then(|w| w.drag), resp.interact_pointer_pos()) {
-                if resp.dragged() {
-                    let v = match i {
-                        0 => to_px(pt.x, true),
-                        1 => to_px(pt.y, false),
-                        2 => m.w as f32 - to_px(pt.x, true),
-                        _ => m.h as f32 - to_px(pt.y, false),
+                // keyboard: arrows move the picked edge (Shift = 10 px), Tab = next edge
+                let (dx, dy, tab, shift) = ui.ctx().input(|i| {
+                    let s = if i.modifiers.shift { 10 } else { 1 };
+                    let mut d = (0, 0);
+                    if i.key_pressed(egui::Key::ArrowLeft) { d.0 -= s }
+                    if i.key_pressed(egui::Key::ArrowRight) { d.0 += s }
+                    if i.key_pressed(egui::Key::ArrowUp) { d.1 -= s }
+                    if i.key_pressed(egui::Key::ArrowDown) { d.1 += s }
+                    (d.0, d.1, i.key_pressed(egui::Key::Tab), i.modifiers.shift)
+                });
+                let _ = shift;
+                if tab {
+                    if let Some(w) = self.vis.as_mut() {
+                        w.edge = Some(w.edge.map(|e| (e + 1) % 4).unwrap_or(0));
+                    }
+                }
+                if let Some(e) = self.vis.as_ref().and_then(|w| w.edge) {
+                    // moving an edge towards the centre grows the margin
+                    let delta = match e {
+                        0 => dx,
+                        1 => dy,
+                        2 => -dx,
+                        _ => -dy,
                     };
-                    let max = if i % 2 == 0 { m.w / 3 } else { m.h / 3 };
-                    let a = self.vis_area_mut(&m);
-                    a.custom = true;
-                    a.margins[i] = (v.round() as i32).clamp(0, max);
-                }
-            }
-            if resp.drag_stopped() {
-                if let Some(w) = self.vis.as_mut() {
-                    w.drag = None;
-                }
-            }
-            if resp.clicked() {
-                let e = resp.interact_pointer_pos().and_then(near);
-                if let Some(w) = self.vis.as_mut() {
-                    w.edge = e;
-                }
-            }
-            // keyboard: arrows move the picked edge (Shift = 10 px), Tab = next edge
-            let (dx, dy, tab, shift) = ui.ctx().input(|i| {
-                let s = if i.modifiers.shift { 10 } else { 1 };
-                let mut d = (0, 0);
-                if i.key_pressed(egui::Key::ArrowLeft) { d.0 -= s }
-                if i.key_pressed(egui::Key::ArrowRight) { d.0 += s }
-                if i.key_pressed(egui::Key::ArrowUp) { d.1 -= s }
-                if i.key_pressed(egui::Key::ArrowDown) { d.1 += s }
-                (d.0, d.1, i.key_pressed(egui::Key::Tab), i.modifiers.shift)
-            });
-            let _ = shift;
-            if tab {
-                if let Some(w) = self.vis.as_mut() {
-                    w.edge = Some(w.edge.map(|e| (e + 1) % 4).unwrap_or(0));
-                }
-            }
-            if let Some(e) = self.vis.as_ref().and_then(|w| w.edge) {
-                // moving an edge towards the centre grows the margin
-                let delta = match e {
-                    0 => dx,
-                    1 => dy,
-                    2 => -dx,
-                    _ => -dy,
-                };
-                if delta != 0 {
-                    let max = if e % 2 == 0 { m.w / 3 } else { m.h / 3 };
-                    let a = self.vis_area_mut(&m);
-                    a.custom = true;
-                    a.margins[e] = (a.margins[e] + delta).clamp(0, max);
+                    if delta != 0 {
+                        let max = if e % 2 == 0 { m.w / 3 } else { m.h / 3 };
+                        let a = self.vis_area_mut(&m);
+                        a.custom = true;
+                        a.margins[e] = (a.margins[e] + delta).clamp(0, max);
+                    }
                 }
             }
             // controls in the middle of the monitor
