@@ -495,6 +495,33 @@ pub struct VisibleArea {
     pub custom: bool,
     /// left, top, right, bottom
     pub margins: [i32; 4],
+    /// keep the monitor's proportions: only the top-left corner and the size are set
+    #[serde(default)]
+    pub lock: bool,
+}
+
+impl VisibleArea {
+    /// (x, y, w, h) of the visible area in monitor pixels
+    pub fn rect(&self, m: &Monitor) -> (i32, i32, i32, i32) {
+        let [l, t, r, b] = self.margins;
+        (l, t, m.w - l - r, m.h - t - b)
+    }
+    /// Set the area from its top-left corner and width; with `lock` the height follows the monitor's
+    /// proportions. Everything is kept on the monitor, never smaller than a third of it.
+    pub fn set_locked(&mut self, m: &Monitor, x: i32, y: i32, w: i32) {
+        let ratio = m.h as f64 / m.w.max(1) as f64;
+        let w = w.clamp((m.w / 3).max(16), m.w);
+        let h = ((w as f64 * ratio).round() as i32).min(m.h);
+        let x = x.clamp(0, m.w - w);
+        let y = y.clamp(0, m.h - h);
+        self.margins = [x, y, m.w - x - w, m.h - y - h];
+    }
+    /// Turn the lock on: the current width is kept, the height follows the proportions.
+    pub fn lock_now(&mut self, m: &Monitor) {
+        let (x, y, w, _) = self.rect(m);
+        self.lock = true;
+        self.set_locked(m, x, y, w);
+    }
 }
 
 pub fn monitor_key(m: &Monitor) -> String {
@@ -864,7 +891,7 @@ mod tests {
     fn visible_area_limits_placement() {
         let mons = fabian();
         let small = mons.iter().find(|m| m.name.ends_with("DISPLAY1")).unwrap().clone();
-        let areas = vec![VisibleArea { key: monitor_key(&small), custom: true, margins: [20, 10, 20, 30] }];
+        let areas = vec![VisibleArea { key: monitor_key(&small), custom: true, margins: [20, 10, 20, 30], lock: false }];
         let vis = visible_monitors(&mons, &areas);
         let v = vis.iter().find(|m| m.name == small.name).unwrap();
         assert_eq!((v.x, v.y, v.w, v.h), (small.x + 20, small.y + 10, small.w - 40, small.h - 40));
@@ -877,7 +904,7 @@ mod tests {
         // the DCS window still covers the whole physical monitor
         assert_eq!(resolution(&l, &mons).1, (small.y + small.h) as i64);
         // absurd margins are ignored
-        let bad = vec![VisibleArea { key: monitor_key(&small), custom: true, margins: [500, 0, 500, 0] }];
+        let bad = vec![VisibleArea { key: monitor_key(&small), custom: true, margins: [500, 0, 500, 0], lock: false }];
         assert_eq!(visible_monitors(&mons, &bad).iter().find(|m| m.name == small.name).unwrap().w, small.w);
     }
 
@@ -918,5 +945,23 @@ mod tests {
         assert_eq!(s.len(), 3);
         assert_eq!(s[2].names, vec!["F14_HSD", "RIGHT_MFCD"]);
         assert_eq!(s[2].x, 2456.);
+    }
+
+    #[test]
+    fn locked_visible_area_keeps_proportions() {
+        let m = Monitor { name: "M".into(), x: 0, y: 0, w: 1024, h: 768, primary: false };
+        let mut a = VisibleArea { key: monitor_key(&m), custom: true, margins: [10, 20, 30, 0], lock: false };
+        a.lock_now(&m);
+        let (x, y, w, h) = a.rect(&m);
+        assert_eq!((x, y, w), (10, 20, 984));
+        assert_eq!(h, 738);
+        // grow past the edge: the corner moves back so the area stays on the monitor
+        a.set_locked(&m, x, y, 2000);
+        assert_eq!(a.rect(&m), (0, 0, 1024, 768));
+        // shrink: never smaller than a third, corner kept
+        a.set_locked(&m, 100, 50, 10);
+        let (x, y, w, h) = a.rect(&m);
+        assert_eq!((x, y, w, h), (100, 50, 341, 256));
+        assert!(a.margins.iter().all(|v| *v >= 0));
     }
 }
