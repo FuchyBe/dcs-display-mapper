@@ -516,6 +516,18 @@ impl VisibleArea {
         let y = y.clamp(0, m.h - h);
         self.margins = [x, y, m.w - x - w, m.h - y - h];
     }
+    /// Move only the top-left corner. Where the frame would leave the monitor (right or bottom),
+    /// it shrinks instead of blocking: the right / bottom edge stays on the monitor's edge.
+    pub fn move_corner(&mut self, m: &Monitor, x: i32, y: i32) {
+        let ratio = m.h as f64 / m.w.max(1) as f64;
+        let min_w = (m.w / 3).max(16);
+        let min_h = (min_w as f64 * ratio).round() as i32;
+        let x = x.clamp(0, m.w - min_w);
+        let y = y.clamp(0, m.h - min_h);
+        let (_, _, w, _) = self.rect(m);
+        let fit_h = ((m.h - y) as f64 / ratio).floor() as i32;
+        self.set_locked(m, x, y, w.min(m.w - x).min(fit_h));
+    }
     /// Turn the lock on: the current width is kept, the height follows the proportions.
     pub fn lock_now(&mut self, m: &Monitor) {
         let (x, y, w, _) = self.rect(m);
@@ -963,5 +975,19 @@ mod tests {
         let (x, y, w, h) = a.rect(&m);
         assert_eq!((x, y, w, h), (100, 50, 341, 256));
         assert!(a.margins.iter().all(|v| *v >= 0));
+        // full size, then the corner moves right/down: the frame shrinks, the corner is not blocked
+        a.set_locked(&m, 0, 0, 1024);
+        a.move_corner(&m, 40, 0);
+        let (x, y, w, h) = a.rect(&m);
+        assert_eq!((x, y, w), (40, 0, 984));
+        assert_eq!(h, 738);
+        a.move_corner(&m, 40, 60);
+        let (x, y, w, h) = a.rect(&m);
+        assert_eq!((x, y), (40, 60));
+        assert!(y + h <= 768 && x + w <= 1024 && h == 708);
+        // small frame in the middle: the corner moves it without changing the size
+        a.set_locked(&m, 100, 100, 400);
+        a.move_corner(&m, 110, 95);
+        assert_eq!(a.rect(&m), (110, 95, 400, 300));
     }
 }

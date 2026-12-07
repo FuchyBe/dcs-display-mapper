@@ -4,7 +4,7 @@
 
 Visible area of the monitors:
 - Arrow buttons next to each edge (1 px per click, hold to repeat, Shift+click: 10 px); pixel values can still be typed in.
-- New "Keep the monitor's proportions" option: set only the top-left corner and the size (− / +); the height follows the width. On the monitor, drag the frame or use the arrows and + / −.
+- New "Keep the display's proportions" option: set only the top-left corner and the size (− / +); the height follows the width. Moving the corner shrinks the frame when it touches the right or bottom edge. On the monitor, drag the frame or use the arrows and + / −.
 
 ## 0.6.1 — 2026-12-07
 

@@ -394,8 +394,10 @@ impl App {
                     });
                     ui.end_row();
                 });
-                if (nx, ny, nw) != (x, y, w) {
-                    self.vis_area_mut(m).set_locked(m, nx, ny, nw);
+                if (nx, ny) != (x, y) {
+                    self.vis_area_mut(m).move_corner(m, nx, ny);
+                } else if nw != w {
+                    self.vis_area_mut(m).set_locked(m, x, y, nw);
                 }
             } else {
                 let mut mg = a.margins;
@@ -577,8 +579,10 @@ impl App {
                     if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) { nw += st }
                     if i.key_pressed(egui::Key::Minus) { nw -= st }
                 });
-                if (nx, ny, nw) != (x, y, w) {
-                    self.vis_area_mut(&m).set_locked(&m, nx, ny, nw);
+                if (nx, ny) != (x, y) {
+                    self.vis_area_mut(&m).move_corner(&m, nx, ny);
+                } else if nw != w {
+                    self.vis_area_mut(&m).set_locked(&m, x, y, nw);
                 }
             } else {
                 let resp = ui.interact(r, egui::Id::new("vis_bg"), egui::Sense::click_and_drag());
