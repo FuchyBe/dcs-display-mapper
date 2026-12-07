@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4 — 2026-12-07
+
+- Displays can no longer vanish: a display left without any frame (its aircraft was unticked at an automatic layout, or it was deleted) comes back in "Unplaced" when you tick its aircraft, click its name in "Aircraft used", or click "All".
+- Clearer tooltip on the "Aircraft used" boxes.
+
 ## 0.6.3 — 2026-12-07
 
 - Shared frames can be split: "detach" next to each display name gives it its own frame (e.g. the F-14 VDI on the main screen, the ABRIS on a central tablet) while the others stay put. Also "Split every display of this frame", Edit › "Split all shared displays", and a "One frame per display (no sharing)" option for the automatic layout.

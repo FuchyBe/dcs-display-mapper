@@ -168,6 +168,23 @@ pub fn split_all(l: &mut Layout) -> usize {
     n
 }
 
+/// Make sure each of these displays has a frame somewhere: a display with no frame at all
+/// (removed, or its aircraft was unticked at the last automatic layout) is put back in
+/// "Unplaced". Returns how many were added.
+pub fn ensure_slots(l: &mut Layout, names: &[String]) -> usize {
+    let mut n = 0;
+    for name in names {
+        if name == "Center" || l.slots.iter().any(|s| s.names.iter().any(|x| x == name)) {
+            continue;
+        }
+        let mut s = new_slot(next_id(l), vec![name.clone()]);
+        s.enabled = false;
+        l.slots.push(s);
+        n += 1;
+    }
+    n
+}
+
 fn new_slot(id: u32, names: Vec<String>) -> Slot {
     Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] }
 }
@@ -1042,5 +1059,16 @@ mod tests {
         let mut ids: Vec<u32> = l.slots.iter().map(|s| s.id).collect();
         ids.dedup();
         assert_eq!(ids.len(), 5);
+    }
+
+    #[test]
+    fn displays_without_a_frame_come_back_as_unplaced() {
+        let mut l = Layout::default();
+        l.slots.push(new_slot(1, vec!["F14_TID".into()]));
+        let names: Vec<String> = ["F14_VDI", "F14_HSD", "F14_TID"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(ensure_slots(&mut l, &names), 2);
+        assert_eq!(ensure_slots(&mut l, &names), 0);
+        let vdi = l.slots.iter().find(|s| s.names == vec!["F14_VDI"]).unwrap();
+        assert!(!vdi.enabled);
     }
 }

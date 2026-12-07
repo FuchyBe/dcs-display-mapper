@@ -263,7 +263,7 @@ pub fn tr(l: Lang, k: &str) -> &'static str {
         "attr_tip" => ("À quoi sert ce moniteur : « Disposition automatique » place chaque écran DCS sur le moniteur qui a l'attribut correspondant (MFD gauche, MFD droit, MPCD…). « Écrans secondaires » reçoit TID, RWR, radios…", "What this monitor is for: \"Automatic layout\" puts each DCS display on the monitor with the matching attribute (left MFD, right MFD, MPCD…). \"Secondary displays\" gets TID, RWR, radios…"),
         "attr_q" => ("Rôle de cet écran :", "Role of this monitor:"),
         "mon_now" => ("Affiche actuellement : {}", "Shows now: {}"),
-        "ac_use_tip" => ("Avion utilisé : ses écrans sont proposés et écrits dans le fichier DCS", "Aircraft used: its displays are offered and written in the DCS file"),
+        "ac_use_tip" => ("Avion utilisé : la disposition automatique place ses écrans. Décoché, la disposition automatique les retire ; recoche-le pour les retrouver dans « Non placés ».", "Aircraft used: the automatic layout places its displays. Unticked, the automatic layout removes them; tick it again to find them in \"Unplaced\"."),
         "ac_focus_tip" => ("Clic : n'afficher que les écrans de cet avion (re-clic : tout afficher)", "Click: show only this aircraft's displays (click again: show all)"),
         "focus_on" => ("Avion : {} — seuls ses écrans sont affichés", "Aircraft: {} — only its displays are shown"),
         "focus_all" => ("Tout afficher", "Show all"),
