@@ -1157,8 +1157,27 @@ impl App {
                 model::split_all(l);
             }
         });
+        let f = self.focus_ac.clone();
+        if f.is_some() {
+            self.ensure_frames(f.as_deref());
+        }
         self.sel = None;
         self.toast(self.t("auto_done"), false);
+    }
+
+    /// Displays of `module` (or of every ticked aircraft) that have no frame at all are put back in
+    /// "Unplaced", so they can never just vanish.
+    fn ensure_frames(&mut self, module: Option<&str>) {
+        let names: Vec<String> = match module {
+            Some(id) => self.env.modules.iter().filter(|m| m.id == id).flat_map(|m| m.viewports.iter().map(|v| v.name.clone())).collect(),
+            None => model::selected_names(&self.layout, &self.env.modules),
+        };
+        let mut probe = self.layout.clone();
+        if model::ensure_slots(&mut probe, &names) > 0 {
+            self.change(|l, _| {
+                model::ensure_slots(l, &names);
+            });
+        }
     }
 
     fn split_all(&mut self) {
@@ -1758,6 +1777,7 @@ impl App {
                             self.change(|l, _| ids.into_iter().for_each(|i| {
                                 l.aircraft.insert(i, true);
                             }));
+                            self.ensure_frames(None);
                         }
                         if ui.small_button(self.t("none")).clicked() {
                             let ids: Vec<String> = self.env.modules.iter().map(|m| m.id.clone()).collect();
@@ -1777,13 +1797,19 @@ impl App {
                                     if ui.checkbox(&mut on, "").on_hover_text(self.t("ac_use_tip")).changed() {
                                         let id = m.id.clone();
                                         self.change(|l, _| {
-                                            l.aircraft.insert(id, on);
+                                            l.aircraft.insert(id.clone(), on);
                                         });
+                                        if on {
+                                            self.ensure_frames(Some(&id));
+                                        }
                                     }
                                     let focused = self.focus_ac.as_ref() == Some(&m.id);
                                     let lbl = ui.selectable_label(focused, RichText::new(&m.name).color(if on { TEXT } else { DIM })).on_hover_text(format!("{}\n{}", self.t("ac_focus_tip"), tip));
                                     if lbl.clicked() {
                                         self.focus_ac = if focused { None } else { Some(m.id.clone()) };
+                                        if !focused {
+                                            self.ensure_frames(Some(&m.id));
+                                        }
                                         if self.sel.and_then(|id| self.slot(id)).is_some_and(|s| !self.shown(s)) {
                                             self.sel = None;
                                         }
