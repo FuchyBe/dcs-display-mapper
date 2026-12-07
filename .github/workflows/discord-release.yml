@@ -1,0 +1,44 @@
+# Posts an announcement in Discord when a release is published.
+# Setup (once): repository secret DISCORD_WEBHOOK = the Discord webhook URL.
+# Optional: repository variable DISCORD_ROLE_ID = id of a Discord role to mention.
+# Manual run (Actions tab → "Discord release announcement" → Run workflow) re-announces a tag.
+name: Discord release announcement
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to announce (e.g. v0.6.4)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    # pre-releases are not announced automatically
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/discord
+      - name: Post to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          ROLE_ID: ${{ vars.DISCORD_ROLE_ID }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WEBHOOK}" ]; then
+            echo "::error::Repository secret DISCORD_WEBHOOK is not set"
+            exit 1
+          fi
+          gh api "repos/${REPO}/releases/tags/${TAG}" > release.json
+          jq --arg role "${ROLE_ID}" -f .github/discord/payload.jq release.json > payload.json
+          curl -fsS -H "Content-Type: application/json" --data @payload.json "${WEBHOOK}?wait=true" > /dev/null
+          echo "Announced ${TAG} on Discord"
