@@ -140,6 +140,34 @@ pub fn next_id(l: &Layout) -> u32 {
     l.slots.iter().map(|s| s.id).max().unwrap_or(0) + 1
 }
 
+/// Take `name` out of a shared frame into its own frame, same place and size (the pilot then
+/// moves it). Returns the new frame's id, or None if the name is alone or not found.
+pub fn detach(l: &mut Layout, slot: u32, name: &str) -> Option<u32> {
+    let id = next_id(l);
+    let src = l.slots.iter_mut().find(|s| s.id == slot && !s.center && s.names.len() > 1 && s.names.iter().any(|n| n == name))?;
+    src.names.retain(|n| n != name);
+    let mut copy = src.clone();
+    copy.id = id;
+    copy.names = vec![name.to_string()];
+    l.slots.push(copy);
+    Some(id)
+}
+
+/// Give every exported display its own frame (shared frames are split, same place and size).
+/// Returns how many frames were created.
+pub fn split_all(l: &mut Layout) -> usize {
+    let shared: Vec<(u32, Vec<String>)> = l.slots.iter().filter(|s| !s.center && s.names.len() > 1).map(|s| (s.id, s.names[1..].to_vec())).collect();
+    let mut n = 0;
+    for (id, names) in shared {
+        for name in names {
+            if detach(l, id, &name).is_some() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 fn new_slot(id: u32, names: Vec<String>) -> Slot {
     Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] }
 }
@@ -515,6 +543,18 @@ impl VisibleArea {
         let x = x.clamp(0, m.w - w);
         let y = y.clamp(0, m.h - h);
         self.margins = [x, y, m.w - x - w, m.h - y - h];
+    }
+    /// Move only the top-left corner. Where the frame would leave the monitor (right or bottom),
+    /// it shrinks instead of blocking: the right / bottom edge stays on the monitor's edge.
+    pub fn move_corner(&mut self, m: &Monitor, x: i32, y: i32) {
+        let ratio = m.h as f64 / m.w.max(1) as f64;
+        let min_w = (m.w / 3).max(16);
+        let min_h = (min_w as f64 * ratio).round() as i32;
+        let x = x.clamp(0, m.w - min_w);
+        let y = y.clamp(0, m.h - min_h);
+        let (_, _, w, _) = self.rect(m);
+        let fit_h = ((m.h - y) as f64 / ratio).floor() as i32;
+        self.set_locked(m, x, y, w.min(m.w - x).min(fit_h));
     }
     /// Turn the lock on: the current width is kept, the height follows the proportions.
     pub fn lock_now(&mut self, m: &Monitor) {
@@ -963,5 +1003,44 @@ mod tests {
         let (x, y, w, h) = a.rect(&m);
         assert_eq!((x, y, w, h), (100, 50, 341, 256));
         assert!(a.margins.iter().all(|v| *v >= 0));
+        // full size, then the corner moves right/down: the frame shrinks, the corner is not blocked
+        a.set_locked(&m, 0, 0, 1024);
+        a.move_corner(&m, 40, 0);
+        let (x, y, w, h) = a.rect(&m);
+        assert_eq!((x, y, w), (40, 0, 984));
+        assert_eq!(h, 738);
+        a.move_corner(&m, 40, 60);
+        let (x, y, w, h) = a.rect(&m);
+        assert_eq!((x, y), (40, 60));
+        assert!(y + h <= 768 && x + w <= 1024 && h == 708);
+        // small frame in the middle: the corner moves it without changing the size
+        a.set_locked(&m, 100, 100, 400);
+        a.move_corner(&m, 110, 95);
+        assert_eq!(a.rect(&m), (110, 95, 400, 300));
+    }
+
+    #[test]
+    fn displays_can_be_detached_from_a_shared_frame() {
+        let mut l = Layout::default();
+        let mut a = new_slot(1, vec!["F14_VDI".into(), "LEFT_MFCD".into(), "Shkval".into()]);
+        a.x = 100.0;
+        a.w = 640.0;
+        a.h = 640.0;
+        l.slots.push(a);
+        l.slots.push(new_slot(2, vec!["ABRIS".into(), "RIGHT_MFCD".into()]));
+        let id = detach(&mut l, 1, "F14_VDI").unwrap();
+        let v = l.slots.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(v.names, vec!["F14_VDI"]);
+        assert_eq!((v.x, v.w, v.h), (100.0, 640.0, 640.0));
+        assert_eq!(l.slots[0].names, vec!["LEFT_MFCD", "Shkval"]);
+        assert!(detach(&mut l, id, "F14_VDI").is_none(), "already alone");
+        assert_eq!(split_all(&mut l), 2);
+        assert!(l.slots.iter().all(|s| s.names.len() == 1));
+        let mut all: Vec<String> = l.slots.iter().flat_map(|s| s.names.clone()).collect();
+        all.sort();
+        assert_eq!(all, vec!["ABRIS", "F14_VDI", "LEFT_MFCD", "RIGHT_MFCD", "Shkval"]);
+        let mut ids: Vec<u32> = l.slots.iter().map(|s| s.id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), 5);
     }
 }

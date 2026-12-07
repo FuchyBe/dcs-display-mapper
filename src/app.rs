@@ -20,6 +20,9 @@ pub struct Config {
     pub layout: Option<Layout>,
     pub welcome_done: bool,
     pub place_others: bool,
+    /// automatic layout: one frame per display instead of shared frames per role
+    #[serde(default)]
+    pub split_frames: bool,
     /// black background around the DCS pictures (Helios-like masks)
     #[serde(default)]
     pub masks_on: bool,
@@ -394,8 +397,10 @@ impl App {
                     });
                     ui.end_row();
                 });
-                if (nx, ny, nw) != (x, y, w) {
-                    self.vis_area_mut(m).set_locked(m, nx, ny, nw);
+                if (nx, ny) != (x, y) {
+                    self.vis_area_mut(m).move_corner(m, nx, ny);
+                } else if nw != w {
+                    self.vis_area_mut(m).set_locked(m, x, y, nw);
                 }
             } else {
                 let mut mg = a.margins;
@@ -577,8 +582,10 @@ impl App {
                     if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) { nw += st }
                     if i.key_pressed(egui::Key::Minus) { nw -= st }
                 });
-                if (nx, ny, nw) != (x, y, w) {
-                    self.vis_area_mut(&m).set_locked(&m, nx, ny, nw);
+                if (nx, ny) != (x, y) {
+                    self.vis_area_mut(&m).move_corner(&m, nx, ny);
+                } else if nw != w {
+                    self.vis_area_mut(&m).set_locked(&m, x, y, nw);
                 }
             } else {
                 let resp = ui.interact(r, egui::Id::new("vis_bg"), egui::Sense::click_and_drag());
@@ -1143,13 +1150,39 @@ impl App {
 
     pub fn auto(&mut self) {
         let (mons, mods, po) = (self.place_mons(), self.env.modules.clone(), self.cfg.place_others);
-        let attrs = self.cfg.mon_attrs.clone();
-        self.change(|l, _| model::auto_layout_with(l, &mons, &mods, po, &attrs));
+        let (attrs, split) = (self.cfg.mon_attrs.clone(), self.cfg.split_frames);
+        self.change(|l, _| {
+            model::auto_layout_with(l, &mons, &mods, po, &attrs);
+            if split {
+                model::split_all(l);
+            }
+        });
         self.sel = None;
         self.toast(self.t("auto_done"), false);
     }
 
+    fn split_all(&mut self) {
+        let mut n = 0;
+        self.change(|l, _| n = model::split_all(l));
+        let t = self.tf("split_done", &[&n.to_string()]);
+        self.toast(t, false);
+    }
+
+    fn detach(&mut self, slot: u32, name: &str) {
+        let mut new = None;
+        self.change(|l, _| new = model::detach(l, slot, name));
+        if new.is_some() {
+            self.sel = new;
+            let t = self.tf("detached", &[name]);
+            self.toast(t, false);
+        }
+    }
+
     fn slot_label(&self, s: &Slot) -> String {
+        // a frame of its own is named after its display (F14_VDI), a shared one after its role
+        if !s.center && s.names.len() == 1 {
+            return s.names[0].clone();
+        }
         match s.role() {
             Role::Main => self.t("role_main").into(),
             Role::Left => self.t("role_left").into(),
@@ -1554,6 +1587,10 @@ impl App {
                         if ui.button(self.t("place_all")).clicked() {
                             self.place_all();
                         }
+                        let shared = self.layout.slots.iter().any(|s| !s.center && s.names.len() > 1);
+                        if ui.add_enabled(shared, egui::Button::new(self.t("m_split_all"))).on_hover_text(self.t("split_all_tip")).clicked() {
+                            self.split_all();
+                        }
                     });
                     ui.menu_button(self.t("m_view"), |ui| {
                         if ui.button(self.t("zoom_fit")).clicked() {
@@ -1762,6 +1799,11 @@ impl App {
                     let mut po = self.cfg.place_others;
                     if ui.checkbox(&mut po, self.t("place_others")).changed() {
                         self.cfg.place_others = po;
+                        self.cfg.save();
+                    }
+                    let mut sf = self.cfg.split_frames;
+                    if ui.checkbox(&mut sf, self.t("split_frames")).on_hover_text(self.t("split_frames_tip")).changed() {
+                        self.cfg.split_frames = sf;
                         self.cfg.save();
                     }
                     if ui.add_sized([ui.available_width(), 32.0], theme::primary_button(&self.t("auto_layout"))).clicked() {
@@ -2016,7 +2058,10 @@ impl App {
             ui.label(RichText::new(self.t("main_view_hint")).size(12.0).color(MUTED));
         } else {
             ui.label(RichText::new(self.t("names_hint")).size(11.5).color(MUTED));
-            for row in chip_rows(ui, &s.names, FontId::monospace(11.5), 34.0, ui.available_width()) {
+            let shared = s.names.len() > 1;
+            let extra = if shared { 34.0 + ui.fonts_mut(|f| f.layout_no_wrap(self.t("detach").to_string(), FontId::proportional(11.0), Color32::WHITE).size().x) + 12.0 } else { 34.0 };
+            let mut detach_req: Option<String> = None;
+            for row in chip_rows(ui, &s.names, FontId::monospace(11.5), extra, ui.available_width()) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for i in row {
@@ -2027,6 +2072,9 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 ui.add(egui::Label::new(RichText::new(n).monospace().size(11.5)).wrap_mode(egui::TextWrapMode::Extend));
+                                if shared && ui.add(egui::Button::new(RichText::new(self.t("detach")).size(11.0).color(ccol)).frame(false)).on_hover_text(self.t("detach_tip")).clicked() {
+                                    detach_req = Some(n.clone());
+                                }
                                 if ui.add(egui::Button::new(RichText::new("×").size(12.0).color(MUTED)).frame(false)).on_hover_text(self.t("remove_name")).clicked() {
                                     let (id, n) = (s.id, n.clone());
                                     self.change(|l, _| {
@@ -2043,6 +2091,22 @@ impl App {
                         }
                     }
                 });
+            }
+            if let Some(n) = detach_req {
+                self.detach(s.id, &n);
+                return;
+            }
+            if shared {
+                if ui.button(self.t("split_this")).on_hover_text(self.t("split_this_tip")).clicked() {
+                    let (id, names) = (s.id, s.names[1..].to_vec());
+                    self.change(|l, _| {
+                        for n in &names {
+                            model::detach(l, id, n);
+                        }
+                    });
+                    let t = self.tf("split_done", &[&names.len().to_string()]);
+                    self.toast(t, false);
+                }
             }
             self.name_input(ui, Some(s.id));
         }
