@@ -1,15 +1,18 @@
 # Build, test and publish DCS Display Mapper.
 #
 # - Pull request / manual run: build + tests only; the exe is kept as a workflow artifact (nothing published).
-# - Tag push "vX.Y.Z": the same, then a GitHub release "DCS Display Mapper X.Y.Z" with the exe, the two
-#   PDF manuals, notes taken from CHANGELOG.md and the SHA-256, then the Discord announcement
-#   (if the DISCORD_WEBHOOK secret is set).
+# - Push to main whose Cargo.toml version has no tag yet (a version bump), or tag push "vX.Y.Z": the same,
+#   then a GitHub release "DCS Display Mapper X.Y.Z" (the tag vX.Y.Z is created on that commit) with the
+#   exe, the two PDF manuals, notes taken from CHANGELOG.md and the SHA-256, then the Discord
+#   announcement (if the DISCORD_WEBHOOK secret is set).
+# - Push to main at a version already released: build + tests only.
 #
-# Publishing a version = push its tag:  git tag v0.6.5 && git push origin v0.6.5
+# Publishing a version = push the version bump (Cargo.toml, app.rc, app.manifest, CHANGELOG) to main.
 name: Build and release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -53,11 +56,23 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           grep -q "\"$ver\"" assets/app.rc || { echo "::error::assets/app.rc is not at $ver"; exit 1; }
           grep -q "${ver}.0" assets/app.manifest || { echo "::error::assets/app.manifest is not at $ver"; exit 1; }
+          publish=false
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="${GITHUB_REF#refs/tags/v}"
             [ "$tag" = "$ver" ] || { echo "::error::tag v$tag does not match Cargo.toml version $ver"; exit 1; }
+            publish=true
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$ver" > /dev/null; then
+              echo "v$ver already tagged: build and tests only"
+            else
+              echo "New version $ver on main: it will be published"
+              publish=true
+            fi
+          fi
+          if [ "$publish" = true ]; then
             grep -q "^## $ver" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $ver"; exit 1; }
           fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
       - name: Tests
         run: cargo test --release
@@ -80,19 +95,26 @@ jobs:
           path: dist/
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VER: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
           .github/scripts/release_notes.sh "$VER" dist/DCS-Display-Mapper.exe dist/DCS-Display-Mapper-Manuel-FR.pdf dist/DCS-Display-Mapper-Manual-EN.pdf > notes.md
-          gh release create "v$VER" dist/DCS-Display-Mapper.exe dist/DCS-Display-Mapper-Manuel-FR.pdf dist/DCS-Display-Mapper-Manual-EN.pdf \
-            --title "DCS Display Mapper $VER" --notes-file notes.md --latest
+          files=(dist/DCS-Display-Mapper.exe dist/DCS-Display-Mapper-Manuel-FR.pdf dist/DCS-Display-Mapper-Manual-EN.pdf)
+          if gh release view "v$VER" > /dev/null 2>&1; then
+            # a release made by hand on the site: fill it in
+            gh release upload "v$VER" "${files[@]}" --clobber
+            gh release edit "v$VER" --title "DCS Display Mapper $VER" --notes-file notes.md --latest
+          else
+            gh release create "v$VER" "${files[@]}" --target "$GITHUB_SHA" \
+              --title "DCS Display Mapper $VER" --notes-file notes.md --latest
+          fi
 
       # A release made by this workflow does not start other workflows, so the announcement is sent here.
       - name: Announce on Discord
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
