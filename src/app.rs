@@ -32,6 +32,11 @@ pub struct Config {
     /// also blacken secondary monitors without any picture
     #[serde(default)]
     pub masks_all: bool,
+    /// background behind DCS: plain black, or a decorative cockpit panel
+    #[serde(default)]
+    pub bg_panel: bool,
+    #[serde(default)]
+    pub panel: crate::panel::PanelStyle,
     /// what was last applied to DCS (to spot later changes: DCS update, options reset, Windows monitors)
     #[serde(default)]
     pub applied: Option<AppliedSnap>,
@@ -126,6 +131,14 @@ pub struct VisWizard {
     edge: Option<usize>,
     drag: Option<usize>,
     layout_before: Layout,
+}
+
+fn panel_color_key(c: crate::panel::PanelColor) -> &'static str {
+    match c {
+        crate::panel::PanelColor::Gull => "panel_gull",
+        crate::panel::PanelColor::Dark => "panel_dark",
+        crate::panel::PanelColor::Black => "panel_black",
+    }
 }
 
 /// Direction of an arrow button.
@@ -887,6 +900,17 @@ pub struct App {
     step: f32,
     /// corner picked by a click on its dot: the arrow keys then resize from it (opposite corner fixed)
     key_corner: Option<(u32, Corner)>,
+    panels: PanelCache,
+}
+
+/// Cockpit panel pictures, one per monitor, rendered in the background (about a second each).
+#[derive(Default)]
+struct PanelCache {
+    /// monitor name -> (what it was made for, texture)
+    done: std::collections::HashMap<String, (u64, egui::TextureHandle)>,
+    /// monitor name -> what is being rendered
+    busy: std::collections::HashMap<String, u64>,
+    tx_rx: Option<(std::sync::mpsc::Sender<(String, u64, usize, usize, Vec<u8>)>, std::sync::mpsc::Receiver<(String, u64, usize, usize, Vec<u8>)>)>,
 }
 
 impl App {
@@ -922,6 +946,7 @@ impl App {
             focus_ac: None,
             backup_notice: false,
             bind: Default::default(),
+            panels: PanelCache::default(),
             dialogs,
             tray_pick: None,
             step: 10.0,
@@ -2585,11 +2610,25 @@ impl App {
                 }
             }
         }
-        // black background preview (behind DCS, like Helios)
+        // background preview (behind DCS, like Helios): black, or the cockpit panel
         if self.cfg.masks_on {
+            let ctx = ui.ctx().clone();
             for (x, y, w, h) in model::background_rects(&self.layout, &self.env.monitors, self.cfg.masks_all) {
                 let r = Rect::from_min_max(w2s(x, y), w2s(x + w, y + h));
-                p.rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(235));
+                let tex = if self.cfg.bg_panel {
+                    let m = self.env.monitors.iter().find(|m| m.x as f32 == x && m.y as f32 == y).cloned();
+                    m.and_then(|m| self.panel_texture(&ctx, &m))
+                } else {
+                    None
+                };
+                match tex {
+                    Some(t) => {
+                        p.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(235));
+                    }
+                    None => {
+                        p.rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(235));
+                    }
+                }
             }
         }
         // DCS window outline
@@ -3364,18 +3403,74 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
 
+    /// Display pictures on a monitor, in that monitor's pixels (holes of the cockpit panel).
+    fn panel_holes(&self, m: &Monitor) -> Vec<[f32; 4]> {
+        self.layout
+            .slots
+            .iter()
+            .filter(|s| s.enabled && !s.center)
+            .map(|s| s.image())
+            .filter(|&(x, y, w, h)| x < (m.x + m.w) as f32 && x + w > m.x as f32 && y < (m.y + m.h) as f32 && y + h > m.y as f32)
+            .map(|(x, y, w, h)| [x - m.x as f32, y - m.y as f32, w, h])
+            .collect()
+    }
+
+    /// Cockpit panel texture for this monitor, if ready; starts (or refreshes) its rendering.
+    fn panel_texture(&mut self, ctx: &egui::Context, m: &Monitor) -> Option<egui::TextureHandle> {
+        use std::hash::{Hash, Hasher};
+        let holes = self.panel_holes(m);
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        (m.w, m.h).hash(&mut hs);
+        for h in &holes {
+            for v in h {
+                (v.round() as i64).hash(&mut hs);
+            }
+        }
+        format!("{:?}", self.cfg.panel).hash(&mut hs);
+        let key = hs.finish();
+        let pc = &mut self.panels;
+        let (tx, rx) = pc.tx_rx.get_or_insert_with(std::sync::mpsc::channel);
+        while let Ok((name, k, w, h, px)) = rx.try_recv() {
+            pc.busy.remove(&name);
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &px);
+            let tex = ctx.load_texture(format!("ddm-panel-{name}"), img, egui::TextureOptions::LINEAR);
+            pc.done.insert(name, (k, tex));
+        }
+        let ready = pc.done.get(&m.name).map(|(k, t)| (*k, t.clone()));
+        let stale = ready.as_ref().is_none_or(|(k, _)| *k != key);
+        // one rendering at a time per monitor; when it ends a newer one starts if the layout moved on
+        if stale && !pc.busy.contains_key(&m.name) && m.w > 0 && m.h > 0 {
+            pc.busy.insert(m.name.clone(), key);
+            let (tx, name, st, w, h) = (tx.clone(), m.name.clone(), self.cfg.panel.clone(), m.w as usize, m.h as usize);
+            let seed = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                let px = crate::panel::render(w, h, &holes, &st, seed);
+                let _ = tx.send((name, key, w, h, px));
+                ctx2.request_repaint();
+            });
+        }
+        ready.map(|(_, t)| t)
+    }
+
     pub fn masks_active(&self) -> bool {
         self.cfg.masks_on && (self.cfg.masks_always || self.env.dcs_running) && !self.env.monitors.is_empty()
     }
 
     /// Black click-through windows kept at the BOTTOM of the window stack (just above the Windows
     /// wallpaper) on the secondary monitors: DCS draws its pictures on top of them.
-    fn mask_windows(&self, ctx: &egui::Context) {
+    fn mask_windows(&mut self, ctx: &egui::Context) {
         if !self.masks_active() {
             return;
         }
         let ppp = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.1);
         for (i, (x, y, w, h)) in model::background_rects(&self.layout, &self.env.monitors, self.cfg.masks_all).into_iter().enumerate() {
+            let tex = if self.cfg.bg_panel {
+                let m = self.env.monitors.iter().find(|m| m.x as f32 == x && m.y as f32 == y).cloned();
+                m.and_then(|m| self.panel_texture(ctx, &m)).map(|t| t.id())
+            } else {
+                None
+            };
             let vb = egui::ViewportBuilder::default()
                 .with_title("DCS Display Mapper - background")
                 .with_decorations(false)
@@ -3386,9 +3481,12 @@ impl App {
                 .with_mouse_passthrough(true)
                 .with_position(pos2(x / ppp, y / ppp))
                 .with_inner_size(vec2(w / ppp, h / ppp));
-            ctx.show_viewport_deferred(egui::ViewportId::from_hash_of(("ddm-mask", i)), vb, |ui, _| {
+            ctx.show_viewport_deferred(egui::ViewportId::from_hash_of(("ddm-mask", i)), vb, move |ui, _| {
                 let r = ui.ctx().content_rect();
                 ui.painter().rect_filled(r.expand(4.0), CornerRadius::ZERO, Color32::BLACK);
+                if let Some(t) = tex {
+                    ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                }
             });
         }
     }
@@ -3410,6 +3508,45 @@ impl App {
                 if ui.checkbox(&mut all, self.t("masks_all")).changed() {
                     self.cfg.masks_all = all;
                     self.cfg.save();
+                }
+                ui.separator();
+                let mut panel = self.cfg.bg_panel;
+                egui::ComboBox::from_id_salt("bg_kind")
+                    .selected_text(if panel { self.t("bg_panel") } else { self.t("bg_black") })
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut panel, false, self.t("bg_black"));
+                        ui.selectable_value(&mut panel, true, self.t("bg_panel"));
+                    });
+                if panel != self.cfg.bg_panel {
+                    self.cfg.bg_panel = panel;
+                    self.cfg.save();
+                }
+                if self.cfg.bg_panel {
+                    let mut st = self.cfg.panel.clone();
+                    egui::ComboBox::from_id_salt("bg_color")
+                        .selected_text(self.t(panel_color_key(st.color)))
+                        .width(110.0)
+                        .show_ui(ui, |ui| {
+                            for c in crate::panel::PanelColor::ALL {
+                                ui.selectable_value(&mut st.color, c, self.t(panel_color_key(c)));
+                            }
+                        });
+                    ui.label(self.t("panel_wear"));
+                    let mut pct = (st.wear * 100.0).round();
+                    let r = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %").step_by(5.0));
+                    st.wear = pct / 100.0;
+                    ui.checkbox(&mut st.screws, self.t("panel_screws"));
+                    if st != self.cfg.panel {
+                        self.cfg.panel = st;
+                        // the slider saves on release, the others at once
+                        if !r.dragged() {
+                            self.cfg.save();
+                        }
+                    }
+                    if r.drag_stopped() {
+                        self.cfg.save();
+                    }
                 }
             });
             if self.cfg.masks_on {
