@@ -248,6 +248,18 @@ UIMainView = Viewports.Center</pre></li>
 <p>If the file was made for other monitors, the “Different monitors” window compares “In the file” and “Here” and offers:</p>
 <ul><li>“Adapt to my monitors”: re-places the displays on your monitors; those with no matching monitor go to “Unplaced” (a message says how many).</li><li>“Keep coordinates”: takes the values as they are (then check the alerts).</li><li>“Cancel”.</li></ul>
 <div class="row"><figure class="half"><img src="img/en_mismatch.png" alt=""><figcaption><b>Figure 47</b> — Configuration made for 3 monitors, loaded on a 5-monitor PC.</figcaption></figure><figure class="half"><img src="img/en_adapted.png" alt=""><figcaption><b>Figure 48</b> — Message after loading.</figcaption></figure></div>
+<h2>Monitor unplugged or plugged back in</h2>
+<p>DDM remembers the monitors of your last "Apply in DCS" and watches Windows every two seconds, at start-up and while it is open.</p>
+<ul><li><b>A monitor is missing</b>: an orange banner says so, with the exported displays that will not show in DCS (for example "Monitor DISPLAY4 (800×800) unplugged: ABRIS, RIGHT_MFCD…"). "Apply in DCS" and the setting warnings are paused: nothing is written with a monitor missing.</li>
+<li><b>You plug it back in at the same place</b>: the banner goes and DDM confirms everything is in order.</li>
+<li><b>Windows puts it elsewhere or under another name</b> (DISPLAY4 now DISPLAY7, for example): DDM recognises it by its size, moves its frames with it, recomputes the DCS resolution and applies again by itself, original files backed up. If DCS is running, the update happens when it closes: restart DCS then.</li></ul>
+<p>The automatic fix is turned off in <b>View › Put the monitors back in order automatically</b>; DDM then only moves the frames and lets you apply. It also does not happen when you have unapplied changes. A tablet connected as an extended display (USB or Wi-Fi, with DisplayLink, spacedesk, SuperDisplay…) is a monitor like the others.</p>
+<h2>Advanced exports (beta)</h2>
+<p>By default DCS exports only some cockpit displays. Others (RWR, DED, IFEI, EUFD, UFC…) can be exported by changing the aircraft's files in the DCS install folder. A coming version of DDM will make that change for you, with a backup of the original files. Good to know: the change fails the integrity check of protected servers, DCS updates put the original files back, and it needs administrator rights.</p>
+<p>For now, the <b>Advanced exports</b> tab does <b>step 1: a scan only</b>. It changes nothing.</p>
+<ul><li><b>Scan my DCS install</b> reads, for each installed aircraft, the cockpit displays declared in its files and tells for each one: <b>already exported</b> (with its name), <b>exportable after the change</b>, <b>HUD: not recommended</b>, <b>compiled script: not possible</b> or <b>already changed</b> (by Helios, DCS-ExportScripts…). Aircraft with encrypted files are flagged.</li>
+<li><b>Save the report</b> writes a text file in <code>%APPDATA%\DCS-Display-Mapper\advanced-exports</code> and opens the folder; your Windows user name is hidden in it. <b>Copy the report</b> puts it on the clipboard.</li>
+<li>Send this report on the Discord: it is used to build the change on real installs.</li></ul>
 <h2>Updates</h2>
 <p>By default, DDM never uses the network. <b>Help › Check for updates</b> opens the releases page on GitHub in your browser.</p>
 <p>If you tick <b>Help › Automatic updates</b> (or the box in "About"), DDM asks GitHub, once at start-up, whether a new version exists. If so, a banner shows under the menu bar:</p>

@@ -669,6 +669,75 @@ impl VisibleArea {
     }
 }
 
+/// Monitors of the last "Apply" compared with the ones Windows has now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MonitorDiff {
+    /// not connected now
+    pub missing: Vec<Monitor>,
+    /// (then, now): the same monitor at another place or under another Windows name
+    pub changed: Vec<(Monitor, Monitor)>,
+}
+
+/// Matches each monitor of `reference` with one of `now`: same Windows name and size first, then
+/// the only unmatched monitor of the same size (Windows renumbers a monitor plugged in again).
+pub fn compare_monitors(reference: &[Monitor], now: &[Monitor]) -> MonitorDiff {
+    let mut used = vec![false; now.len()];
+    let mut pair: Vec<Option<usize>> = vec![None; reference.len()];
+    for (i, r) in reference.iter().enumerate() {
+        if let Some(j) = now.iter().enumerate().position(|(j, n)| !used[j] && n.name.eq_ignore_ascii_case(&r.name) && n.w == r.w && n.h == r.h) {
+            used[j] = true;
+            pair[i] = Some(j);
+        }
+    }
+    for (i, r) in reference.iter().enumerate() {
+        if pair[i].is_some() {
+            continue;
+        }
+        let same: Vec<usize> = (0..now.len()).filter(|&j| !used[j] && now[j].w == r.w && now[j].h == r.h).collect();
+        let others = reference.iter().enumerate().filter(|(k, o)| pair[*k].is_none() && *k != i && o.w == r.w && o.h == r.h).count();
+        if same.len() == 1 && others == 0 {
+            used[same[0]] = true;
+            pair[i] = Some(same[0]);
+        }
+    }
+    let mut d = MonitorDiff::default();
+    for (i, r) in reference.iter().enumerate() {
+        match pair[i] {
+            None => d.missing.push(r.clone()),
+            Some(j) if now[j].x != r.x || now[j].y != r.y || !now[j].name.eq_ignore_ascii_case(&r.name) => d.changed.push((r.clone(), now[j].clone())),
+            _ => {}
+        }
+    }
+    d
+}
+
+/// Frames whose centre lies on this monitor (as it was).
+pub fn slots_on(l: &Layout, m: &Monitor) -> Vec<u32> {
+    l.slots
+        .iter()
+        .filter(|s| s.enabled)
+        .filter(|s| {
+            let (cx, cy) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
+            cx >= m.x as f32 && cx < (m.x + m.w) as f32 && cy >= m.y as f32 && cy < (m.y + m.h) as f32
+        })
+        .map(|s| s.id)
+        .collect()
+}
+
+/// Moves every frame with its monitor (positions taken before any move). Returns how many moved.
+pub fn follow_monitors(l: &mut Layout, changed: &[(Monitor, Monitor)]) -> usize {
+    let moves: Vec<(Vec<u32>, f32, f32)> = changed.iter().map(|(a, b)| (slots_on(l, a), (b.x - a.x) as f32, (b.y - a.y) as f32)).filter(|(_, dx, dy)| *dx != 0.0 || *dy != 0.0).collect();
+    let mut n = 0;
+    for (ids, dx, dy) in moves {
+        for s in l.slots.iter_mut().filter(|s| ids.contains(&s.id)) {
+            s.x += dx;
+            s.y += dy;
+            n += 1;
+        }
+    }
+    n
+}
+
 pub fn monitor_key(m: &Monitor) -> String {
     format!("{}|{}x{}", m.name, m.w, m.h)
 }
@@ -924,6 +993,36 @@ mod tests {
         auto_layout(&mut l2, &fabian(), &mods(), true);
         assert!(l2.slots.iter().all(|s| s.enabled));
         assert!(l2.slots.iter().filter(|s| !s.center).all(|s| fabian().iter().any(|m| inside(s, m))));
+    }
+
+    #[test]
+    fn monitors_unplugged_and_back() {
+        let m = |n: &str, x: i32, y: i32, w: i32, h: i32| Monitor { name: n.into(), x, y, w, h, primary: x == 0 && y == 0 };
+        let reference = vec![m("DISPLAY1", 0, 0, 3840, 2160), m("DISPLAY4", 3840, 0, 800, 800), m("DISPLAY5", -800, 0, 800, 800)];
+        // unplugged
+        let d = compare_monitors(&reference, &reference[..2]);
+        assert_eq!(d.missing.len(), 1);
+        assert_eq!(d.missing[0].name, "DISPLAY5");
+        assert!(d.changed.is_empty());
+        // plugged back elsewhere under another name
+        let now = vec![m("DISPLAY1", 0, 0, 3840, 2160), m("DISPLAY4", 3840, 0, 800, 800), m("DISPLAY7", 3840, 800, 800, 800)];
+        let d = compare_monitors(&reference, &now);
+        assert!(d.missing.is_empty());
+        assert_eq!(d.changed.len(), 1);
+        assert_eq!(d.changed[0].1.name, "DISPLAY7");
+        let mut l = Layout::default();
+        let mut s = new_slot(1, vec!["LEFT_MFCD".into()]);
+        (s.x, s.y, s.w, s.h) = (-800.0, 0.0, 800.0, 800.0);
+        let mut t = new_slot(2, vec!["RIGHT_MFCD".into()]);
+        (t.x, t.y, t.w, t.h) = (3840.0, 0.0, 800.0, 800.0);
+        l.slots = vec![s, t];
+        assert_eq!(follow_monitors(&mut l, &d.changed), 1);
+        assert_eq!(l.slots[0].rect(), (3840.0, 800.0, 800.0, 800.0));
+        assert_eq!(l.slots[1].rect(), (3840.0, 0.0, 800.0, 800.0));
+        // two monitors of the same size both renamed: not guessed
+        let now = vec![m("DISPLAY1", 0, 0, 3840, 2160), m("DISPLAY8", 3840, 0, 800, 800), m("DISPLAY9", -800, 0, 800, 800)];
+        assert_eq!(compare_monitors(&reference, &now).missing.len(), 2);
+        assert_eq!(compare_monitors(&reference, &reference), MonitorDiff::default());
     }
 
     #[test]

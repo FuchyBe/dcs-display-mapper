@@ -81,6 +81,10 @@ mod imp {
     use super::*;
     pub fn init() {}
     pub fn monitors() -> Vec<Monitor> {
+        // tests: a file re-read at every call simulates plugging monitors in and out
+        if let Ok(f) = std::env::var("DDM_FAKE_MONITORS_FILE") {
+            return std::fs::read_to_string(f).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        }
         std::env::var("DDM_FAKE_MONITORS").ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
     pub fn saved_games_root() -> PathBuf {

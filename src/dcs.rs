@@ -327,6 +327,21 @@ fn walk_lua(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Viewport names passed as literals to try_find_assigned_viewport in this (comment-free) text.
+pub fn viewport_calls(text: &str) -> Vec<String> {
+    let call = re(&RE_CALL, r"try_find_assigned_viewport\s*\(([^)]*)\)");
+    let lit = re(&RE_LIT, r#"["']([^"']+)["']"#);
+    let mut out: Vec<String> = vec![];
+    for c in call.captures_iter(text) {
+        for l in lit.captures_iter(&c[1]) {
+            if !out.contains(&l[1].to_string()) {
+                out.push(l[1].to_string());
+            }
+        }
+    }
+    out
+}
+
 pub fn scan_module(dir: &Path, source: &str) -> Module {
     let base = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut m = Module { id: base.clone(), name: base, folder: dir.display().to_string(), source: source.into(), ..Default::default() };

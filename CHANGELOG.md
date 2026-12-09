@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 — 2026-12-10
+
+- **Monitor unplugged or plugged back in**: DDM remembers the monitors of the last Apply and watches Windows every 2 seconds. A missing monitor gets a banner naming the exported displays that will not show in DCS, and applying is paused. Plugged back in at another place or under another Windows name, the monitor is recognised by its size, its frames follow it and DDM applies again by itself (when DCS closes if it is running). Can be turned off in View › "Put the monitors back in order automatically". A tablet used as an extended display (USB or Wi-Fi) is handled like any monitor.
+- New **Advanced exports (beta)** tab, step 1: a read-only scan. For each installed aircraft, DDM lists the cockpit displays declared in its files and tells which are already exported, which could be exported after changing the aircraft's files (RWR, DED, IFEI, EUFD…), and which cannot (HUD, compiled or encrypted scripts, files already changed by Helios or DCS-ExportScripts). Nothing is modified. "Save the report" / "Copy the report" give a text report (Windows user name hidden) to send on the Discord: the change itself comes in a next version, built on these reports.
+
 ## 0.6.7 — 2026-12-09
 
 - **Automatic updates, off by default** (Help › Automatic updates, or the box in About). When on, DDM asks GitHub once at start-up whether a new version exists and shows a banner: Install downloads it, checks its SHA-256 against the one published with the release, keeps the old exe as `DCS-Display-Mapper.old.exe` and restarts DDM (your layout is kept). Not while DCS is running. When off, DDM still never uses the network.

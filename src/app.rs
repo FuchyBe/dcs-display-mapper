@@ -55,6 +55,13 @@ pub struct Config {
     /// ask GitHub for a new version at start-up (off by default: no network otherwise)
     #[serde(default)]
     pub auto_update: bool,
+    /// a monitor plugged in again elsewhere: move its frames and apply again by itself
+    #[serde(default = "yes")]
+    pub auto_fix_monitors: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -881,6 +888,7 @@ pub enum Mode {
     #[default]
     Displays,
     Bindings,
+    Advanced,
 }
 
 pub struct App {
@@ -905,6 +913,12 @@ pub struct App {
     last_title: String,
     allow_close: bool,
     drift_hidden: bool,
+    /// monitors of the last Apply that are not connected now
+    mon_missing: Vec<Monitor>,
+    /// the layout followed its monitors while DCS was running: apply when DCS closes
+    mon_apply_pending: bool,
+    /// a new monitor set seen once, waiting to be confirmed by the next look
+    mon_seen: Option<Vec<Monitor>>,
     pub mode: Mode,
     /// visible-area wizard (bezel calibration), see visible_wizard()
     vis: Option<VisWizard>,
@@ -920,6 +934,8 @@ pub struct App {
     /// corner picked by a click on its dot: the arrow keys then resize from it (opposite corner fixed)
     key_corner: Option<(u32, Corner)>,
     upd: Upd,
+    /// advanced exports scan: (result, report text, where the report was saved)
+    adv: Option<(crate::advanced::Scan, String, Option<PathBuf>)>,
     panels: PanelCache,
 }
 
@@ -962,6 +978,9 @@ impl App {
             last_title: String::new(),
             allow_close: false,
             drift_hidden: false,
+            mon_missing: vec![],
+            mon_apply_pending: false,
+            mon_seen: None,
             mode: Mode::Displays,
             vis: None,
             vis_prompted: false,
@@ -974,6 +993,7 @@ impl App {
             step: 10.0,
             key_corner: None,
             upd: Upd::Idle,
+            adv: None,
         };
         app.detect(true);
         match app.cfg.layout.clone() {
@@ -998,6 +1018,7 @@ impl App {
             app.modal = Some(Modal::Welcome);
         }
         app.ensure_original_backup();
+        app.check_monitors(true);
         if app.cfg.auto_update && std::env::var_os("DDM_NO_UPDATE").is_none() {
             app.start_update_check(false);
         }
@@ -1595,6 +1616,84 @@ impl App {
 
     // ------------------------------------------------------------ actions
 
+    /// Compares the monitors with those of the last Apply: missing ones get a banner; once all
+    /// are back, frames follow a monitor that came back elsewhere, and DCS is updated.
+    fn check_monitors(&mut self, startup: bool) {
+        let Some(applied) = self.cfg.applied.clone() else { return };
+        if applied.monitors.is_empty() || self.env.monitors.is_empty() {
+            return;
+        }
+        let d = model::compare_monitors(&applied.monitors, &self.env.monitors);
+        let was_missing = std::mem::take(&mut self.mon_missing);
+        if !d.missing.is_empty() {
+            self.mon_missing = d.missing;
+            return;
+        }
+        if d.changed.is_empty() {
+            if !was_missing.is_empty() && !startup {
+                let names = was_missing.iter().map(|m| m.name.trim_start_matches(r"\\.\")).collect::<Vec<_>>().join(", ");
+                let t = self.tf("mon_back_ok", &[&names]);
+                self.toast(t, false);
+            }
+            return;
+        }
+        // same monitors, other places or names: the frames follow them
+        let untouched = self.layout == applied.layout && !self.dirty();
+        let mut n = 0;
+        self.change(|l, _| n = model::follow_monitors(l, &d.changed));
+        for (a, b) in &d.changed {
+            let (ka, kb) = (model::monitor_key(a), model::monitor_key(b));
+            for v in self.cfg.visible.iter_mut().filter(|v| v.key == ka) {
+                v.key = kb.clone();
+            }
+        }
+        self.cfg.save();
+        if !self.cfg.auto_fix_monitors || !untouched {
+            let t = self.tf("mon_moved_check", &[&n.to_string()]);
+            self.toast(t, true);
+            return;
+        }
+        if self.env.dcs_running {
+            self.mon_apply_pending = true;
+            let t = self.t("mon_moved_dcs").to_string();
+            self.toast(t, true);
+        } else {
+            self.apply_quietly();
+        }
+    }
+
+    /// Apply without the confirmation and result windows (automatic monitor fix).
+    fn apply_quietly(&mut self) {
+        self.save_or_apply(true);
+        if matches!(self.modal, Some(Modal::Applied { .. })) {
+            self.modal = None;
+            let t = self.t("mon_fixed").to_string();
+            self.toast(t, false);
+        }
+    }
+
+    /// Banner while a monitor of the last Apply is unplugged.
+    fn monitor_banner(&mut self, ui: &mut egui::Ui) {
+        if self.mon_missing.is_empty() {
+            return;
+        }
+        let applied = self.cfg.applied.clone().map(|a| a.layout).unwrap_or_default();
+        let mut lines = vec![];
+        for m in &self.mon_missing {
+            let ids = model::slots_on(&applied, m);
+            let names: Vec<String> = applied.slots.iter().filter(|s| ids.contains(&s.id)).map(|s| if s.center { self.t("attr_main").to_string() } else { s.names.join(", ") }).collect();
+            let short = m.name.trim_start_matches(r"\\.\");
+            lines.push(if names.is_empty() { self.tf("mon_missing_one", &[short, &m.w.to_string(), &m.h.to_string()]) } else { self.tf("mon_missing_with", &[short, &m.w.to_string(), &m.h.to_string(), &names.join(" · ")]) });
+        }
+        let tail = if self.env.dcs_running { self.t("mon_missing_dcs") } else { self.t("mon_missing_tail") };
+        egui::Panel::top("mon_missing").frame(egui::Frame::new().fill(alpha(AMBER, 30)).inner_margin(egui::Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, alpha(AMBER, 140)))).show(ui, |ui| {
+            for l in &lines {
+                ui.add(egui::Label::new(RichText::new(l).color(TEXT).strong()).wrap());
+            }
+            ui.label(RichText::new(tail).size(12.0).color(MUTED));
+        });
+    }
+
     fn save_or_apply(&mut self, apply: bool) {
         let rects = model::dcs_rects(&self.layout, &self.env.monitors);
         let (origin, size) = (model::origin(&self.layout, &self.env.monitors), model::resolution(&self.layout, &self.env.monitors));
@@ -1801,6 +1900,9 @@ impl App {
     }
 
     pub fn can_apply(&self) -> Result<(), String> {
+        if !self.mon_missing.is_empty() {
+            return Err(self.t("reason_mon_missing").into());
+        }
         if self.env.dcs_running {
             return Err(self.t("reason_dcs_running").into());
         }
@@ -1834,9 +1936,10 @@ impl App {
                 ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).monospace().size(11.0).color(DIM));
                 ui.add_space(10.0);
                 let l = self.lang();
-                for (m, k) in [(Mode::Displays, "tab_displays"), (Mode::Bindings, "tab_bindings")] {
+                for (m, k) in [(Mode::Displays, "tab_displays"), (Mode::Bindings, "tab_bindings"), (Mode::Advanced, "tab_advanced")] {
                     let on = self.mode == m;
-                    let b = egui::Button::new(RichText::new(crate::bindings::text::bt(l, k)).strong().color(if on { ACCENT_TEXT } else { MUTED })).fill(if on { ACCENT } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(6));
+                    let label = if m == Mode::Advanced { self.t(k) } else { crate::bindings::text::bt(l, k) };
+                    let b = egui::Button::new(RichText::new(label).strong().color(if on { ACCENT_TEXT } else { MUTED })).fill(if on { ACCENT } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(6));
                     if ui.add(b).clicked() && !on {
                         self.mode = m;
                         if m == Mode::Bindings {
@@ -1904,6 +2007,11 @@ impl App {
                         if ui.button(self.t("zoom_fit")).clicked() {
                             self.zoom = 1.0;
                             self.pan = egui::Vec2::ZERO;
+                        }
+                        let mut af = self.cfg.auto_fix_monitors;
+                        if ui.checkbox(&mut af, self.t("auto_fix_monitors")).on_hover_text(self.t("auto_fix_monitors_tip")).changed() {
+                            self.cfg.auto_fix_monitors = af;
+                            self.cfg.save();
                         }
                         if ui.button(self.t("m_redetect")).clicked() {
                             self.detect(false);
@@ -2626,8 +2734,10 @@ impl App {
     // ------------------------------------------------------------ bottom action bar
 
     fn action_bar(&mut self, ui: &mut egui::Ui) {
-        let warns = self.warnings();
-        let drift = if self.drift_hidden { vec![] } else { self.drift() };
+        // while a monitor is unplugged, its banner says it all: no "re-apply" or "move back" here
+        let unplugged = !self.mon_missing.is_empty();
+        let warns = if unplugged { vec![] } else { self.warnings() };
+        let drift = if self.drift_hidden || unplugged { vec![] } else { self.drift() };
         let foreign = self.non_native();
         egui::Panel::bottom("actions").frame(egui::Frame::new().fill(BG2).inner_margin(egui::Margin::symmetric(14, 10)).stroke(Stroke::new(1.0, LINE))).show(ui, |ui| {
             if !drift.is_empty() {
@@ -3853,6 +3963,98 @@ impl App {
     }
 
     /// The Bindings tab, isolated: a panic inside it is caught and shown, the rest of the app keeps running.
+    /// Advanced exports, step 1: read-only scan and report.
+    fn advanced_tab(&mut self, ui: &mut egui::Ui) {
+        use crate::advanced::Status;
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(20))).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_max_width(980.0);
+                ui.heading(RichText::new(self.t("adv_title")).color(TEXT).strong());
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(self.t("adv_intro")).color(TEXT)).wrap());
+                ui.add_space(6.0);
+                egui::Frame::new().fill(alpha(AMBER, 18)).stroke(Stroke::new(1.0, alpha(AMBER, 120))).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(self.t("adv_warn")).color(TEXT).size(12.5)).wrap());
+                });
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(self.t("adv_step1")).color(ACCENT).strong()).wrap());
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let label = if self.adv.is_some() { self.t("adv_rescan") } else { self.t("adv_scan") };
+                    if ui.add(theme::primary_button(label)).clicked() {
+                        let sc = crate::advanced::scan(&self.install(), &self.saved());
+                        let rep = crate::advanced::report(&sc, &platform::local_stamp());
+                        self.adv = Some((sc, rep, None));
+                    }
+                    if let Some(rep) = self.adv.as_ref().map(|a| a.1.clone()) {
+                        if ui.button(self.t("adv_save")).on_hover_text(self.t("adv_save_tip")).clicked() {
+                            let dir = platform::config_dir().join("advanced-exports");
+                            let name = format!("scan-{}.txt", platform::local_stamp().replace([':', ' '], "-"));
+                            let path = dir.join(name);
+                            match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, rep.as_bytes())) {
+                                Ok(()) => {
+                                    platform::open_path(&dir);
+                                    if let Some(a) = &mut self.adv {
+                                        a.2 = Some(path);
+                                    }
+                                }
+                                Err(e) => self.modal = Some(Modal::Error(e.to_string())),
+                            }
+                        }
+                        if ui.button(self.t("adv_copy")).clicked() {
+                            ui.ctx().copy_text(rep);
+                            let t = self.t("adv_copied").to_string();
+                            self.toast(t, false);
+                        }
+                    }
+                });
+                let Some((sc, _, saved)) = self.adv.clone() else { return };
+                if let Some(p) = saved {
+                    ui.label(RichText::new(self.tf("adv_saved", &[&p.display().to_string()])).size(12.0).color(MUTED));
+                }
+                ui.add_space(8.0);
+                let exported = sc.modules.iter().flat_map(|m| &m.indicators).filter(|i| matches!(i.status, Status::Exported(_))).count();
+                ui.label(RichText::new(self.tf("adv_summary", &[&sc.modules.len().to_string(), &sc.candidates().to_string(), &exported.to_string(), &sc.dcs_version])).color(TEXT).strong());
+                ui.add_space(6.0);
+                for m in &sc.modules {
+                    let cand = m.indicators.iter().filter(|i| i.status == Status::Candidate && !i.hud).count();
+                    let head = match m.device_init_readable {
+                        Some(false) => format!("{}  ·  {}", m.name, self.t("adv_locked")),
+                        _ => self.tf("adv_module", &[&m.name, &cand.to_string(), &m.indicators.len().to_string()]),
+                    };
+                    egui::CollapsingHeader::new(RichText::new(head).color(if cand > 0 { TEXT } else { MUTED })).id_salt(("adv", &m.folder)).show(ui, |ui| {
+                        egui::Grid::new(("advg", &m.folder)).num_columns(3).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
+                            for i in &m.indicators {
+                                ui.label(RichText::new(&i.short).monospace().color(TEXT));
+                                let (txt, col) = match &i.status {
+                                    Status::Exported(n) if n.is_empty() => (self.t("adv_exported").to_string(), ACCENT),
+                                    Status::Exported(n) => (format!("{} {}", self.t("adv_exported"), n.join(", ")), ACCENT),
+                                    Status::Candidate if i.hud => (self.t("adv_hud").to_string(), MUTED),
+                                    Status::Candidate => (self.t("adv_candidate").to_string(), AMBER),
+                                    Status::Compiled => (self.t("adv_compiled").to_string(), MUTED),
+                                    Status::Missing => (self.t("adv_missing").to_string(), MUTED),
+                                };
+                                ui.label(RichText::new(txt).color(col));
+                                let mut extra = vec![];
+                                if let Some(p) = &i.patched_by {
+                                    extra.push(self.tf("adv_patched", &[p]));
+                                }
+                                if let Some(a) = i.aspect {
+                                    extra.push(crate::aspects::ratio_text(a));
+                                }
+                                ui.label(RichText::new(extra.join("  ·  ")).size(12.0).color(MUTED)).on_hover_text(&i.rel);
+                                ui.end_row();
+                            }
+                        });
+                        if m.indirect > 0 {
+                            ui.label(RichText::new(self.tf("adv_indirect", &[&m.indirect.to_string()])).size(12.0).color(MUTED));
+                        }
+                    });
+                }
+            });
+        });
+    }
+
     fn bindings_tab(&mut self, ui: &mut egui::Ui) {
         let l = self.lang();
         if let Some(msg) = self.bind.crashed.clone() {
@@ -3878,19 +4080,38 @@ impl App {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
-        if now - self.last_poll > 3.0 {
+        if now - self.last_poll > 2.0 {
             self.last_poll = now;
             let was = self.env.dcs_running;
             self.env.dcs_running = platform::dcs_running();
+            // monitors plugged in or out (same 2 s watch as BMS Glass)
+            // acted on once the same set is seen twice in a row: Windows passes through odd
+            // states while a monitor is being plugged in
+            let mons = platform::monitors();
+            if !mons.is_empty() && mons != self.env.monitors {
+                if self.mon_seen.as_ref() == Some(&mons) {
+                    self.mon_seen = None;
+                    self.env.monitors = mons;
+                    self.check_monitors(false);
+                } else {
+                    self.mon_seen = Some(mons);
+                }
+            } else {
+                self.mon_seen = None;
+            }
             if was && !self.env.dcs_running {
                 self.refresh_files(); // DCS may have rewritten its files on exit
+                if self.mon_apply_pending {
+                    self.mon_apply_pending = false;
+                    self.apply_quietly();
+                }
             } else if !self.env.dcs_running && self.cfg.applied.is_some() {
                 // a DCS update or the DCS options screen may change them while the app is open
                 self.env.options = dcs::read_options(&self.saved());
                 self.env.setups = dcs::list_setups(&self.install(), &self.saved());
             }
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs(3));
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
         // window title + close guard
         let title = format!("DCS Display Mapper — {}{}", self.layout.name, if self.dirty() { " *" } else { "" });
         if title != self.last_title {
@@ -3904,9 +4125,20 @@ impl App {
         if self.sel.is_some_and(|id| !self.layout.slots.iter().any(|s| s.id == id && s.enabled)) {
             self.sel = None; // e.g. after an undo that sent the selected display back to the tray
         }
+        if self.mode == Mode::Advanced {
+            self.menu_bar(ui);
+            self.update_banner(ui);
+            self.monitor_banner(ui);
+            self.advanced_tab(ui);
+            self.modals(&ctx);
+            self.toasts(&ctx);
+            self.mask_windows(&ctx);
+            return;
+        }
         if self.mode == Mode::Bindings {
             self.menu_bar(ui);
             self.update_banner(ui);
+            self.monitor_banner(ui);
             self.bindings_tab(ui);
             self.modals(&ctx);
             self.toasts(&ctx);
@@ -3932,6 +4164,7 @@ impl App {
         }
         self.menu_bar(ui);
         self.update_banner(ui);
+        self.monitor_banner(ui);
         self.step_bar(ui);
         self.action_bar(ui);
         self.left_panel(ui);
