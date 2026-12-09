@@ -64,6 +64,15 @@ pub fn lookup(name: &str) -> Option<(f32, Source)> {
     table(&k)
 }
 
+/// The shape DDM would use without the pilot's own value.
+pub fn base_lookup(name: &str) -> Option<(f32, Source)> {
+    let k = key(name);
+    if let Some(a) = CTX.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|g| g.dcs.get(&k).copied()) {
+        return Some((a, Source::Dcs));
+    }
+    table(&k)
+}
+
 /// One shape for a frame holding these displays: the shape most of them share (within 3 %; a
 /// tie goes to the first one listed). `mixed` = the frame holds displays of different shapes.
 pub fn for_names(names: &[String]) -> Option<(f32, bool)> {
@@ -184,6 +193,7 @@ mod tests {
         u.insert("abris".to_string(), 0.8);
         set_user(&u);
         assert_eq!(lookup("ABRIS"), Some((0.8, Source::User)));
+        assert_eq!(base_lookup("ABRIS"), Some((0.75, Source::Approx)));
         set_user(&BTreeMap::new());
         let (a, mixed) = for_names(&["ABRIS".into(), "RIGHT_MFCD".into()]).unwrap();
         assert!(a < 1.0 && mixed);

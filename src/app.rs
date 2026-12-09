@@ -1290,13 +1290,19 @@ impl App {
                 let t = self.tf("real_kept", &[&aspects::ratio_text(parsed.unwrap())]);
                 self.toast(t, false);
             }
-            if self.cfg.aspects.contains_key(&name) && ui.small_button(self.t("real_forget")).on_hover_text(self.t("real_forget_tip")).clicked() {
+        });
+        if self.cfg.aspects.contains_key(&name) {
+            let tip = match aspects::base_lookup(&name) {
+                Some((a, src)) => self.tf("real_forget_tip", &[&format!("{}, {}", aspects::ratio_text(a), src_text(self, src))]),
+                None => self.t("real_forget_tip_square").to_string(),
+            };
+            if ui.button(self.t("real_forget")).on_hover_text(tip).clicked() {
                 self.set_user_aspect(&names, None);
                 self.ratio_edit.0 = 0;
                 model::reshape_on_monitor(v, &mons);
                 *changed = true;
             }
-        });
+        }
     }
 
     /// Every placed frame takes the real shape of its displays, where it stands.
