@@ -49,6 +49,9 @@ pub struct Config {
     /// folder holding the copy of the original DCS configuration, made at the first launch
     #[serde(default)]
     pub original_backup: Option<String>,
+    /// real proportions (width / height) corrected by the pilot, per display name
+    #[serde(default)]
+    pub aspects: std::collections::BTreeMap<String, f32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -881,6 +884,8 @@ pub struct App {
     zoom: f32,
     pan: egui::Vec2,
     add_name: String,
+    /// proportions being typed in the inspector: (frame id, text)
+    ratio_edit: (u32, String),
     guides: Vec<(bool, f32)>,
     last_poll: f64,
     last_title: String,
@@ -917,6 +922,7 @@ impl App {
     pub fn new(ctx: &egui::Context, dialogs: Box<dyn Dialogs>) -> App {
         theme::apply(ctx);
         let mut cfg = Config::load();
+        crate::aspects::set_user(&cfg.aspects);
         if cfg.lang.is_none() {
             cfg.lang = Some(platform::system_lang().into());
         }
@@ -935,6 +941,7 @@ impl App {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             add_name: String::new(),
+            ratio_edit: (0, String::new()),
             guides: vec![],
             last_poll: 0.0,
             last_title: String::new(),
@@ -1034,6 +1041,7 @@ impl App {
         }
         self.env.monitors = platform::monitors();
         self.env.modules = dcs::scan_all(&self.install(), &self.saved()).into_iter().filter(|m| !m.viewports.is_empty()).collect();
+        crate::aspects::set_dcs(self.env.modules.iter().flat_map(|m| m.viewports.iter()).filter_map(|v| v.aspect.map(|a| (v.name.as_str(), a))));
         self.refresh_files();
         self.env.dcs_running = platform::dcs_running();
     }
@@ -1176,10 +1184,10 @@ impl App {
     pub fn auto(&mut self) {
         let (mons, mods, po) = (self.place_mons(), self.env.modules.clone(), self.cfg.place_others);
         let (attrs, split) = (self.cfg.mon_attrs.clone(), self.cfg.split_frames);
-        self.change(|l, _| {
+        self.change(|l, m| {
             model::auto_layout_with(l, &mons, &mods, po, &attrs);
             if split {
-                model::split_all(l);
+                model::split_all(l, m);
             }
         });
         let f = self.focus_ac.clone();
@@ -1207,14 +1215,123 @@ impl App {
 
     fn split_all(&mut self) {
         let mut n = 0;
-        self.change(|l, _| n = model::split_all(l));
+        self.change(|l, m| n = model::split_all(l, m));
         let t = self.tf("split_done", &[&n.to_string()]);
         self.toast(t, false);
     }
 
+    /// "Real proportions" block of the inspector: what DDM knows, where it comes from, a warning
+    /// when the frame differs or mixes shapes, and the pilot's own correction.
+    fn real_shape_ui(&mut self, ui: &mut egui::Ui, s: &Slot, v: &mut Slot, changed: &mut bool) {
+        use crate::aspects::{self, Source};
+        let names: Vec<String> = s.names.iter().filter(|n| n.as_str() != "Center").cloned().collect();
+        if names.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        let mons = self.place_mons();
+        let src_text = |me: &Self, src: Source| {
+            me.t(match src {
+                Source::User => "src_user",
+                Source::Dcs => "src_dcs",
+                Source::Known => "src_known",
+                Source::Approx => "src_approx",
+            })
+        };
+        if names.len() > 1 {
+            // shared frame: each display's own shape
+            ui.label(RichText::new(self.t("real_shapes")).size(11.5).color(MUTED)).on_hover_text(self.t("real_ratio_tip"));
+            for n in &names {
+                let (txt, col) = match aspects::lookup(n) {
+                    Some((a, src)) => (format!("{n}  {}  ·  {}", aspects::ratio_text(a), src_text(self, src)), if src == Source::Approx { AMBER } else { TEXT }),
+                    None => (format!("{n}  ?  ·  {}", self.t("src_unknown")), AMBER),
+                };
+                ui.add(egui::Label::new(RichText::new(txt).size(11.5).color(col)).wrap());
+            }
+            if aspects::for_names(&names).map(|x| x.1).unwrap_or(false) {
+                ui.add(egui::Label::new(RichText::new(self.t("real_mixed")).size(11.5).color(AMBER)).wrap());
+            } else if model::wrong_shape(v).is_some() && ui.button(self.t("real_apply")).on_hover_text(self.t("real_apply_tip")).clicked() {
+                model::reshape_on_monitor(v, &mons);
+                *changed = true;
+            }
+            return;
+        }
+        let name = names[0].clone();
+        let known = aspects::lookup(&name);
+        match known {
+            Some((a, src)) => {
+                let line = self.tf("real_ratio", &[&aspects::ratio_text(a), src_text(self, src)]);
+                ui.add(egui::Label::new(RichText::new(line).size(12.0).color(if src == Source::Approx { AMBER } else { TEXT })).wrap()).on_hover_text(self.t("real_ratio_tip"));
+            }
+            None => {
+                ui.add(egui::Label::new(RichText::new(self.t("real_unknown")).size(12.0).color(AMBER)).wrap()).on_hover_text(self.t("real_ratio_tip"));
+            }
+        }
+        if model::wrong_shape(v).is_some() {
+            ui.add(egui::Label::new(RichText::new(self.t("real_differs")).size(11.5).color(AMBER)).wrap());
+            if ui.button(self.t("real_apply")).on_hover_text(self.t("real_apply_tip")).clicked() {
+                model::reshape_on_monitor(v, &mons);
+                *changed = true;
+            }
+        }
+        // the pilot's own value
+        if self.ratio_edit.0 != s.id {
+            self.ratio_edit = (s.id, known.map(|(a, _)| aspects::ratio_text(a)).unwrap_or_default());
+        }
+        ui.label(RichText::new(self.t("real_set")).size(11.5).color(MUTED));
+        ui.horizontal(|ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.ratio_edit.1).desired_width(64.0).hint_text("3:4"));
+            let parsed = aspects::parse_ratio(&self.ratio_edit.1);
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.add_enabled(parsed.is_some(), egui::Button::new(self.t("real_keep"))).on_hover_text(self.t("real_keep_tip")).clicked() || enter) && parsed.is_some() {
+                self.set_user_aspect(&names, parsed);
+                model::reshape_on_monitor(v, &mons);
+                *changed = true;
+                let t = self.tf("real_kept", &[&aspects::ratio_text(parsed.unwrap())]);
+                self.toast(t, false);
+            }
+            if self.cfg.aspects.contains_key(&name) && ui.small_button(self.t("real_forget")).on_hover_text(self.t("real_forget_tip")).clicked() {
+                self.set_user_aspect(&names, None);
+                self.ratio_edit.0 = 0;
+                model::reshape_on_monitor(v, &mons);
+                *changed = true;
+            }
+        });
+    }
+
+    /// Every placed frame takes the real shape of its displays, where it stands.
+    fn real_shapes_all(&mut self) {
+        let mut n = 0;
+        self.change(|l, mons| {
+            for s in l.slots.iter_mut().filter(|s| s.enabled && model::wrong_shape(s).is_some()) {
+                if model::reshape_on_monitor(s, mons) {
+                    n += 1;
+                }
+            }
+        });
+        let t = self.tf("real_done", &[&n.to_string()]);
+        self.toast(t, false);
+    }
+
+    /// Remember the pilot's proportions for these displays (None = forget them).
+    fn set_user_aspect(&mut self, names: &[String], a: Option<f32>) {
+        for n in names.iter().filter(|n| n.as_str() != "Center") {
+            match a {
+                Some(a) => {
+                    self.cfg.aspects.insert(n.clone(), a);
+                }
+                None => {
+                    self.cfg.aspects.remove(n);
+                }
+            }
+        }
+        crate::aspects::set_user(&self.cfg.aspects);
+        self.cfg.save();
+    }
+
     fn detach(&mut self, slot: u32, name: &str) {
         let mut new = None;
-        self.change(|l, _| new = model::detach(l, slot, name));
+        self.change(|l, m| new = model::detach(l, slot, name, m));
         if new.is_some() {
             self.sel = new;
             let t = self.tf("detached", &[name]);
@@ -1635,6 +1752,10 @@ impl App {
                         if ui.add_enabled(shared, egui::Button::new(self.t("m_split_all"))).on_hover_text(self.t("split_all_tip")).clicked() {
                             self.split_all();
                         }
+                        let wrong = self.layout.slots.iter().any(|s| s.enabled && model::wrong_shape(s).is_some());
+                        if ui.add_enabled(wrong, egui::Button::new(self.t("m_real_all"))).on_hover_text(self.t("real_all_tip")).clicked() {
+                            self.real_shapes_all();
+                        }
                     });
                     ui.menu_button(self.t("m_view"), |ui| {
                         if ui.button(self.t("zoom_fit")).clicked() {
@@ -1932,6 +2053,7 @@ impl App {
                 let cell = model::MRect { x: m.x as f32 + (i % cols) as f32 * m.w as f32 / cols as f32, y: m.y as f32 + (i / cols) as f32 * m.h as f32 / rows as f32, w: m.w as f32 / cols as f32, h: m.h as f32 / rows as f32 };
                 if let Some(s) = self.slot_mut(id) {
                     s.enabled = true;
+                    model::apply_real_aspect(s);
                     model::fit_in(s, cell);
                 }
             }
@@ -2080,7 +2202,7 @@ impl App {
                     }
                 }
                 None => {
-                    let mut s = Slot { id: next, names: vec![name.clone()], x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] };
+                    let mut s = model::new_slot(next, vec![name.clone()]);
                     match mons.iter().find(|m| !m.primary) {
                         Some(m) => model::fit_in(&mut s, m.into()),
                         None => s.enabled = false,
@@ -2149,13 +2271,10 @@ impl App {
             }
             if shared {
                 if ui.button(self.t("split_this")).on_hover_text(self.t("split_this_tip")).clicked() {
-                    let (id, names) = (s.id, s.names[1..].to_vec());
-                    self.change(|l, _| {
-                        for n in &names {
-                            model::detach(l, id, n);
-                        }
-                    });
-                    let t = self.tf("split_done", &[&names.len().to_string()]);
+                    let id = s.id;
+                    let mut n = 0;
+                    self.change(|l, m| n = model::split_frame(l, id, m));
+                    let t = self.tf("split_done", &[&n.to_string()]);
                     self.toast(t, false);
                 }
             }
@@ -2314,6 +2433,11 @@ impl App {
                 }
             });
         });
+
+        // ---- real proportions of the display(s)
+        if !s.center {
+            self.real_shape_ui(ui, &s, &mut v, &mut changed);
+        }
 
         if changed {
             let id = s.id;
@@ -2708,6 +2832,9 @@ impl App {
             if let Some(m) = self.env.monitors.iter().find(|m| Rect::from_min_size(pos2(m.x as f32, m.y as f32), vec2(m.w as f32, m.h as f32)).contains(w)).and_then(|m| vis.iter().find(|v| v.name == m.name)).cloned() {
                 self.change(|l, _| {
                     if let Some(s) = l.slots.iter_mut().find(|s| s.id == id) {
+                        if !s.enabled {
+                            model::apply_real_aspect(s);
+                        }
                         s.enabled = true;
                         model::fit_in(s, (&m).into());
                     }
@@ -3686,7 +3813,7 @@ fn center_button(ui: &mut egui::Ui) -> egui::Response {
 /// "Carré 1:1", "Rectangle 4:3", "Rectangle 1.42:1"…
 fn shape_name(l: Lang, a: f32) -> String {
     let known = [(1.0, "1:1"), (4.0 / 3.0, "4:3"), (3.0 / 4.0, "3:4"), (5.0 / 4.0, "5:4"), (4.0 / 5.0, "4:5"), (16.0 / 9.0, "16:9"), (16.0 / 10.0, "16:10"), (2.0, "2:1"), (3.0, "3:1")];
-    let ratio = known.iter().find(|(k, _)| (a / k - 1.0).abs() < 0.01).map(|(_, n)| n.to_string()).unwrap_or_else(|| format!("{a:.2}:1"));
+    let ratio = known.iter().find(|(k, _)| (a / k - 1.0).abs() < 0.01).map(|(_, n)| n.to_string()).unwrap_or_else(|| crate::aspects::ratio_text(a));
     let square = (a - 1.0).abs() < 0.01;
     match (l, square) {
         (Lang::Fr, true) => format!("Carré {ratio}"),

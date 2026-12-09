@@ -3,6 +3,9 @@
 ## 0.6.5 — 2026-12-09
 
 - New background option: a decorative **cockpit panel** instead of plain black behind DCS. Painted metal with grain and wear (yellow anti-corrosion primer and bare metal showing through, mostly at the edges and around the fasteners), a plain frame around each exported display, quarter-turn fasteners. Settings: colour (cockpit grey, dark grey, matte black), wear (0–100 %), fasteners on/off. The panel follows the displays and shows in the preview.
+- Each exported display now gets its **real shape** (DCS stretches the picture to its frame, so a square frame distorted rectangular displays such as the ABRIS or the Shkval). Applied at automatic layout, when splitting a frame, when placing an "Unplaced" display and when adding one. The value is read in the display's script in the DCS files when it gives one, else taken from a table of known values; unknown shapes stay square and are flagged.
+- Inspector, Shape section: the display's real shape and where it comes from, "Apply the real shape", and "Corrected shape (width:height)" to keep your own value for a display. Shared frames list each display's shape and flag different shapes. New Edit › "Give every frame its real shape".
+- Splitting a frame no longer shrinks the parts one after another: each part is placed from the frame as it was.
 
 ## 0.6.4 — 2026-12-07
 

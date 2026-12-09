@@ -140,32 +140,116 @@ pub fn next_id(l: &Layout) -> u32 {
     l.slots.iter().map(|s| s.id).max().unwrap_or(0) + 1
 }
 
-/// Take `name` out of a shared frame into its own frame, same place and size (the pilot then
-/// moves it). Returns the new frame's id, or None if the name is alone or not found.
-pub fn detach(l: &mut Layout, slot: u32, name: &str) -> Option<u32> {
+/// Take `name` out of a shared frame into its own frame, in the same place (the pilot then
+/// moves it). Each part takes its display's real shape when known: as big as it fits in the
+/// frame's monitor if the frame filled it in one direction, else inside the frame's place.
+/// Returns the new frame's id, or None if the name is alone or not found.
+pub fn detach(l: &mut Layout, slot: u32, name: &str, monitors: &[Monitor]) -> Option<u32> {
     let id = next_id(l);
     let src = l.slots.iter_mut().find(|s| s.id == slot && !s.center && s.names.len() > 1 && s.names.iter().any(|n| n == name))?;
+    let orig = src.clone();
     src.names.retain(|n| n != name);
-    let mut copy = src.clone();
+    let mut copy = orig.clone();
     copy.id = id;
     copy.names = vec![name.to_string()];
+    refit_from(src, &orig, monitors);
+    refit_from(&mut copy, &orig, monitors);
     l.slots.push(copy);
     Some(id)
 }
 
-/// Give every exported display its own frame (shared frames are split, same place and size).
-/// Returns how many frames were created.
-pub fn split_all(l: &mut Layout) -> usize {
-    let shared: Vec<(u32, Vec<String>)> = l.slots.iter().filter(|s| !s.center && s.names.len() > 1).map(|s| (s.id, s.names[1..].to_vec())).collect();
-    let mut n = 0;
-    for (id, names) in shared {
-        for name in names {
-            if detach(l, id, &name).is_some() {
-                n += 1;
-            }
+/// Give every display of frame `slot` its own frame (see `detach`). Returns how many were created.
+pub fn split_frame(l: &mut Layout, slot: u32, monitors: &[Monitor]) -> usize {
+    let Some(orig) = l.slots.iter().find(|s| s.id == slot && !s.center && s.names.len() > 1).cloned() else { return 0 };
+    let mut ids = vec![slot];
+    for name in &orig.names[1..] {
+        if let Some(id) = detach(l, slot, name, monitors) {
+            ids.push(id);
         }
     }
-    n
+    // every part from the frame as it was (not from the first part's new shape)
+    for s in l.slots.iter_mut().filter(|s| ids.contains(&s.id)) {
+        refit_from(s, &orig, monitors);
+    }
+    ids.len() - 1
+}
+
+/// Give every exported display its own frame. Returns how many frames were created.
+pub fn split_all(l: &mut Layout, monitors: &[Monitor]) -> usize {
+    let shared: Vec<u32> = l.slots.iter().filter(|s| !s.center && s.names.len() > 1).map(|s| s.id).collect();
+    shared.into_iter().map(|id| split_frame(l, id, monitors)).sum()
+}
+
+/// `s` (a part of `orig`) gets its real shape, placed where `orig` was.
+fn refit_from(s: &mut Slot, orig: &Slot, monitors: &[Monitor]) {
+    (s.x, s.y, s.w, s.h, s.aspect, s.lock) = (orig.x, orig.y, orig.w, orig.h, orig.aspect, orig.lock);
+    if !apply_real_aspect(s) || !s.enabled {
+        return;
+    }
+    match filled_monitor(orig, monitors) {
+        Some(m) => fit_in(s, m.into()),
+        None => fit_in(s, MRect { x: orig.x, y: orig.y, w: orig.w, h: orig.h }),
+    }
+}
+
+/// The monitor this frame fills from edge to edge in one direction, if any.
+fn filled_monitor<'a>(s: &Slot, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+    let near = |a: f32, b: f32| (a - b).abs() <= 2.0;
+    let m = monitor_under(s, monitors).filter(|m| inside(s, m))?;
+    let (mx, my, mw, mh) = (m.x as f32, m.y as f32, m.w as f32, m.h as f32);
+    let full_w = near(s.x, mx) && near(s.x + s.w, mx + mw);
+    let full_h = near(s.y, my) && near(s.y + s.h, my + mh);
+    (full_w || full_h).then_some(m)
+}
+
+/// Give the frame the real shape of its displays (locked). False if the shape is unknown or the
+/// frame is the main view / has a black frame of its own.
+pub fn apply_real_aspect(s: &mut Slot) -> bool {
+    if s.center || s.margin != [0.0; 4] {
+        return false;
+    }
+    match crate::aspects::for_names(&s.names) {
+        Some((a, _)) => {
+            s.aspect = a;
+            s.lock = true;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Real shape applied, keeping the frame where it is: the biggest frame of that shape inside the
+/// current one, centred. False if nothing changed.
+pub fn reshape_in_place(s: &mut Slot) -> bool {
+    let before = (s.x, s.y, s.w, s.h, s.aspect, s.lock);
+    let area = MRect { x: s.x, y: s.y, w: s.w, h: s.h };
+    if !apply_real_aspect(s) {
+        return false;
+    }
+    fit_in(s, area);
+    before != (s.x, s.y, s.w, s.h, s.aspect, s.lock)
+}
+
+/// Real shape applied from the inspector: a frame that fills its monitor in one direction (the
+/// usual case) is refitted to the whole monitor; any other frame stays inside its current place.
+pub fn reshape_on_monitor(s: &mut Slot, monitors: &[Monitor]) -> bool {
+    let Some(m) = filled_monitor(s, monitors) else { return reshape_in_place(s) };
+    let before = (s.x, s.y, s.w, s.h, s.aspect, s.lock);
+    if !apply_real_aspect(s) {
+        return false;
+    }
+    fit_in(s, m.into());
+    before != (s.x, s.y, s.w, s.h, s.aspect, s.lock)
+}
+
+/// True when the frame's shape differs from the real one by more than 2 %.
+pub fn wrong_shape(s: &Slot) -> Option<f32> {
+    if s.center || s.margin != [0.0; 4] {
+        return None;
+    }
+    let (a, _) = crate::aspects::for_names(&s.names)?;
+    let cur = if s.lock { s.aspect } else { s.w / s.h.max(1.0) };
+    ((cur / a - 1.0).abs() > 0.02).then_some(a)
 }
 
 /// Make sure each of these displays has a frame somewhere: a display with no frame at all
@@ -185,8 +269,12 @@ pub fn ensure_slots(l: &mut Layout, names: &[String]) -> usize {
     n
 }
 
-fn new_slot(id: u32, names: Vec<String>) -> Slot {
-    Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] }
+/// A new frame, with the real shape of its displays when known (else square).
+pub fn new_slot(id: u32, names: Vec<String>) -> Slot {
+    let mut s = Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] };
+    apply_real_aspect(&mut s);
+    s.h = (s.w / s.aspect).round();
+    s
 }
 
 /// Names exported by the aircraft the user selected.
@@ -803,7 +891,7 @@ mod tests {
         vec![m("\\\\.\\DISPLAY2", 0, 0, 3840, 2160, true), m("\\\\.\\DISPLAY3", 3840, 810, 1920, 1080, false), m("\\\\.\\DISPLAY1", 456, 2160, 800, 800, false), m("\\\\.\\DISPLAY10", 1256, 2160, 1200, 2000, false), m("\\\\.\\DISPLAY4", 2456, 2160, 800, 800, false)]
     }
     pub fn mods() -> Vec<Module> {
-        let m = |id: &str, n: &[&str]| Module { id: id.into(), name: id.into(), viewports: n.iter().map(|x| Viewport { name: x.to_string(), sure: true, file: String::new(), line: 1 }).collect(), ..Default::default() };
+        let m = |id: &str, n: &[&str]| Module { id: id.into(), name: id.into(), viewports: n.iter().map(|x| Viewport { name: x.to_string(), sure: true, file: String::new(), line: 1, aspect: None }).collect(), ..Default::default() };
         vec![m("F14", &["F14_DDD", "F14_ECMD", "F14_HSD", "F14_TID", "F14_UHF_ARC159", "F14_VDI", "F14_VHF_ARC182"]), m("A10", &["LEFT_MFCD", "RIGHT_MFCD"]), m("FA18", &["CENTER_MFCD", "LEFT_MFCD", "RIGHT_MFCD"]), m("Ka50", &["ABRIS", "LEFT_MFCD", "RIGHT_MFCD", "Shkval"]), m("T45", &["MFDL", "MFDR"])]
     }
 
@@ -836,6 +924,39 @@ mod tests {
         auto_layout(&mut l2, &fabian(), &mods(), true);
         assert!(l2.slots.iter().all(|s| s.enabled));
         assert!(l2.slots.iter().filter(|s| !s.center).all(|s| fabian().iter().any(|m| inside(s, m))));
+    }
+
+    #[test]
+    fn real_shapes_on_split() {
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        let right = l.slots.iter().find(|s| s.enabled && s.names.iter().any(|n| n == "ABRIS")).unwrap().clone();
+        assert_eq!(right.aspect, 1.0);
+        let id = detach(&mut l, right.id, "ABRIS", &fabian()).unwrap();
+        let a = l.slots.iter().find(|s| s.id == id).unwrap();
+        assert!((a.w / a.h - 0.75).abs() < 0.01, "{:?}", a.rect());
+        assert!(a.x >= right.x && a.x + a.w <= right.x + right.w && a.h == right.h);
+        // splitting a frame: every part from the frame as it was, square ones stay 800x800
+        let mut l = Layout::default();
+        auto_layout(&mut l, &fabian(), &mods(), false);
+        split_all(&mut l, &fabian());
+        let get = |n: &str| l.slots.iter().find(|s| s.names == vec![n.to_string()]).unwrap().rect();
+        assert_eq!(get("RIGHT_MFCD"), (2456., 2160., 800., 800.));
+        assert_eq!(get("F14_HSD"), (2456., 2160., 800., 800.));
+        assert_eq!(get("MFDR"), (2456., 2160., 800., 800.), "unknown shape keeps the frame's");
+        assert_eq!(get("ABRIS"), (2556., 2160., 600., 800.));
+        assert_eq!(get("Shkval").2, 800.);
+        assert!(wrong_shape(a).is_none());
+        let mut sq = a.clone();
+        sq.aspect = 1.0;
+        sq.w = sq.h;
+        assert!(wrong_shape(&sq).is_some());
+        assert!(reshape_in_place(&mut sq));
+        assert!(wrong_shape(&sq).is_none());
+        // a display with no frame comes back with its real shape
+        let mut l = Layout::default();
+        ensure_slots(&mut l, &["Shkval".to_string()]);
+        assert!((l.slots[0].aspect - 115.0 / 78.0).abs() < 0.001);
     }
 
     #[test]
@@ -1045,13 +1166,13 @@ mod tests {
         a.h = 640.0;
         l.slots.push(a);
         l.slots.push(new_slot(2, vec!["ABRIS".into(), "RIGHT_MFCD".into()]));
-        let id = detach(&mut l, 1, "F14_VDI").unwrap();
+        let id = detach(&mut l, 1, "F14_VDI", &[]).unwrap();
         let v = l.slots.iter().find(|s| s.id == id).unwrap();
         assert_eq!(v.names, vec!["F14_VDI"]);
         assert_eq!((v.x, v.w, v.h), (100.0, 640.0, 640.0));
         assert_eq!(l.slots[0].names, vec!["LEFT_MFCD", "Shkval"]);
-        assert!(detach(&mut l, id, "F14_VDI").is_none(), "already alone");
-        assert_eq!(split_all(&mut l), 2);
+        assert!(detach(&mut l, id, "F14_VDI", &[]).is_none(), "already alone");
+        assert_eq!(split_all(&mut l, &[]), 2);
         assert!(l.slots.iter().all(|s| s.names.len() == 1));
         let mut all: Vec<String> = l.slots.iter().flat_map(|s| s.names.clone()).collect();
         all.sort();

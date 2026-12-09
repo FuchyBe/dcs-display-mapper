@@ -246,6 +246,9 @@ pub struct Viewport {
     pub sure: bool, // false = guessed in a compiled script
     pub file: String,
     pub line: usize,
+    /// width / height ED gives the display in its script (None = not written as a number)
+    #[serde(default)]
+    pub aspect: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -296,6 +299,7 @@ static RE_DISP: OnceLock<Regex> = OnceLock::new();
 static RE_UPPER: OnceLock<Regex> = OnceLock::new();
 static RE_PREFIXED: OnceLock<Regex> = OnceLock::new();
 static RE_DISPLAYISH: OnceLock<Regex> = OnceLock::new();
+static RE_SHAPE: OnceLock<Regex> = OnceLock::new();
 
 fn looks_like_display_const(s: &str) -> bool {
     let upper = re(&RE_UPPER, r"^[A-Z][A-Z0-9_]{2,40}$");
@@ -343,6 +347,7 @@ pub fn scan_module(dir: &Path, source: &str) -> Module {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let call = re(&RE_CALL, r"try_find_assigned_viewport\s*\(([^)]*)\)");
     let lit = re(&RE_LIT, r#"["']([^"']+)["']"#);
+    let shape = re(&RE_SHAPE, r"update_screenspace_diplacement\s*\(([^)]*)\)");
     for p in files {
         let Ok(b) = fs::read(&p) else { continue };
         if b.len() > 8 << 20 {
@@ -359,7 +364,7 @@ pub fn scan_module(dir: &Path, source: &str) -> Module {
                 let s = s.trim().to_string();
                 if looks_like_display_const(&s) && !seen.contains_key(&s) {
                     seen.insert(s.clone(), m.viewports.len());
-                    m.viewports.push(Viewport { name: s, sure: false, file: rel.clone(), line: 0 });
+                    m.viewports.push(Viewport { name: s, sure: false, file: rel.clone(), line: 0, aspect: None });
                 }
             }
             continue;
@@ -377,8 +382,10 @@ pub fn scan_module(dir: &Path, source: &str) -> Module {
                 m.dynamic += 1;
                 continue;
             }
+            // the shape set just before this call in the same script
+            let aspect = shape.captures_iter(&text[..whole.start()]).last().and_then(|c| crate::aspects::from_script_call(&c[1]));
             for name in lits {
-                let v = Viewport { name: name.clone(), sure: true, file: rel.clone(), line };
+                let v = Viewport { name: name.clone(), sure: true, file: rel.clone(), line, aspect };
                 match seen.get(&name) {
                     Some(&i) => {
                         if !m.viewports[i].sure {
@@ -1081,6 +1088,8 @@ mod tests {
         w(&d.join("M/entry.lua"), b"declare_plugin(\"M1\", { displayName = _(\"My Jet\"), })");
         w(&d.join("M/Cockpit/a.lua"), b"try_find_assigned_viewport(\"LEFT_MFCD\") -- try_find_assigned_viewport(\"OLD\")\n--[[ try_find_assigned_viewport(\"BLOCK\") ]]\nlocal s = \"-- not a comment\"\ntry_find_assigned_viewport(\"F14_VDI\", \"CENTER_MFCD\")\ntry_find_assigned_viewport(vp)\nfunction try_find_assigned_viewport(a,b) end\n");
         w(&d.join("M/Cockpit/b.lua"), b"try_find_assigned_viewport(\"LEFT_MFCD\")\n");
+        w(&d.join("M/Cockpit/s1.lua"), b"update_screenspace_diplacement(115/78,true)\ntry_find_assigned_viewport(\"ED_KA50_Shkval\")\n");
+        w(&d.join("M/Cockpit/s2.lua"), b"update_screenspace_diplacement(SelfWidth/SelfHeight,false)\ntry_find_assigned_viewport(\"ED_KA50_ABRIS\")\n");
         let mut bc = b"\x1bLJ\x02\x00\x00".to_vec();
         bc.extend_from_slice(b"\x00try_find_assigned_viewport\x00\x07F4E_Dscg_Pilot\x00\x02LOCAL_CONST\x00F14_DDD\x00");
         w(&d.join("M/Cockpit/c.lua"), &bc);
@@ -1088,7 +1097,11 @@ mod tests {
         let names: Vec<_> = m.viewports.iter().map(|v| (v.name.as_str(), v.sure)).collect();
         assert_eq!(m.id, "M1");
         assert_eq!(m.name, "My Jet");
-        assert_eq!(names, vec![("CENTER_MFCD", true), ("F14_DDD", false), ("F14_VDI", true), ("F4E_Dscg_Pilot", false), ("LEFT_MFCD", true)]);
+        assert_eq!(names, vec![("CENTER_MFCD", true), ("ED_KA50_ABRIS", true), ("ED_KA50_Shkval", true), ("F14_DDD", false), ("F14_VDI", true), ("F4E_Dscg_Pilot", false), ("LEFT_MFCD", true)]);
+        let asp = |n: &str| m.viewports.iter().find(|v| v.name == n).unwrap().aspect;
+        assert_eq!(asp("ED_KA50_Shkval"), Some(115.0 / 78.0));
+        assert_eq!(asp("ED_KA50_ABRIS"), None);
+        assert_eq!(asp("F14_VDI"), None);
         assert_eq!(m.viewports.iter().find(|v| v.name == "F14_VDI").unwrap().line, 4);
         assert_eq!(m.dynamic, 1);
     }

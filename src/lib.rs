@@ -1,4 +1,5 @@
 pub mod app;
+pub mod aspects;
 pub mod bindings;
 pub mod dcs;
 pub mod i18n;
