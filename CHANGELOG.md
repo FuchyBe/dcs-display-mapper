@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.7 — 2026-12-09
+
+- **Automatic updates, off by default** (Help › Automatic updates, or the box in About). When on, DDM asks GitHub once at start-up whether a new version exists and shows a banner: Install downloads it, checks its SHA-256 against the one published with the release, keeps the old exe as `DCS-Display-Mapper.old.exe` and restarts DDM (your layout is kept). Not while DCS is running. When off, DDM still never uses the network.
+- New Help › "Check for updates": opens the releases page in your browser (or asks GitHub right away when automatic updates are on).
+- Releases now include `SHA256SUMS.txt`.
+
 ## 0.6.6 — 2026-12-09
 
 - Help › Manual now opens the up-to-date manual: the one inside 0.6.5 did not yet have the section "Real shape of each display".

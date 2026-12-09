@@ -248,6 +248,13 @@ UIMainView = Viewports.Center</pre></li>
 <p>If the file was made for other monitors, the “Different monitors” window compares “In the file” and “Here” and offers:</p>
 <ul><li>“Adapt to my monitors”: re-places the displays on your monitors; those with no matching monitor go to “Unplaced” (a message says how many).</li><li>“Keep coordinates”: takes the values as they are (then check the alerts).</li><li>“Cancel”.</li></ul>
 <div class="row"><figure class="half"><img src="img/en_mismatch.png" alt=""><figcaption><b>Figure 47</b> — Configuration made for 3 monitors, loaded on a 5-monitor PC.</figcaption></figure><figure class="half"><img src="img/en_adapted.png" alt=""><figcaption><b>Figure 48</b> — Message after loading.</figcaption></figure></div>
+<h2>Updates</h2>
+<p>By default, DDM never uses the network. <b>Help › Check for updates</b> opens the releases page on GitHub in your browser.</p>
+<p>If you tick <b>Help › Automatic updates</b> (or the box in "About"), DDM asks GitHub, once at start-up, whether a new version exists. If so, a banner shows under the menu bar:</p>
+<ul><li><b>Install</b>: DDM downloads the new version, checks its SHA-256 against the one published on GitHub, keeps the old one beside it (<code>DCS-Display-Mapper.old.exe</code>) and restarts. Your layout and settings are kept. The button is greyed out while DCS is running.</li>
+<li><b>What's new</b> opens the version's page; <b>Later</b> hides the banner until the next start.</li>
+<li>With automatic updates on, <b>Check for updates</b> asks GitHub right away.</li></ul>
+<p>If the downloaded file does not match the SHA-256, it is refused and nothing changes. If DDM sits in a protected folder (Program Files), it cannot replace itself: put it in a folder of your own. To go back to the previous version, rename <code>DCS-Display-Mapper.old.exe</code>.</p>
 <h2>Load an existing DCS file</h2>
 <p>In the left panel, the drop-down “Load an existing DCS file” (“Choose…”) lists the <code>MonitorSetup</code> files of your Saved Games folder. Pick one, then confirm with “Load”: it replaces the current layout (<span class="kbd">Ctrl</span>+<span class="kbd">Z</span> to go back). Displays with identical coordinates are merged into one display with several names.</p>
 <div class="row"><figure class="half"><img src="img/en_importcombo.png" alt=""><figcaption><b>Figure 49</b> — The list of DCS files that can be loaded.</figcaption></figure><figure class="half"><img src="img/en_importconfirm.png" alt=""><figcaption><b>Figure 50</b> — Confirmation.</figcaption></figure></div>

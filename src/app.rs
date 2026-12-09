@@ -52,6 +52,9 @@ pub struct Config {
     /// real proportions (width / height) corrected by the pilot, per display name
     #[serde(default)]
     pub aspects: std::collections::BTreeMap<String, f32>,
+    /// ask GitHub for a new version at start-up (off by default: no network otherwise)
+    #[serde(default)]
+    pub auto_update: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -775,6 +778,17 @@ struct Drag {
     moved: bool,
 }
 
+/// Automatic update state.
+pub enum Upd {
+    Idle,
+    /// asking GitHub (true = asked from the menu: tell the result)
+    Checking(std::sync::mpsc::Receiver<Result<Option<crate::update::Release>, String>>, bool),
+    Available(crate::update::Release),
+    Downloading(crate::update::Release, std::sync::mpsc::Receiver<Result<PathBuf, String>>),
+    /// "Later": no banner until the next start
+    Later,
+}
+
 pub enum Modal {
     Welcome,
     ConfirmApply,
@@ -905,6 +919,7 @@ pub struct App {
     step: f32,
     /// corner picked by a click on its dot: the arrow keys then resize from it (opposite corner fixed)
     key_corner: Option<(u32, Corner)>,
+    upd: Upd,
     panels: PanelCache,
 }
 
@@ -958,6 +973,7 @@ impl App {
             tray_pick: None,
             step: 10.0,
             key_corner: None,
+            upd: Upd::Idle,
         };
         app.detect(true);
         match app.cfg.layout.clone() {
@@ -982,7 +998,128 @@ impl App {
             app.modal = Some(Modal::Welcome);
         }
         app.ensure_original_backup();
+        if app.cfg.auto_update && std::env::var_os("DDM_NO_UPDATE").is_none() {
+            app.start_update_check(false);
+        }
         app
+    }
+
+    // ---------------------------------------------------------------- automatic update
+
+    fn start_update_check(&mut self, manual: bool) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::update::check(env!("CARGO_PKG_VERSION")));
+        });
+        self.upd = Upd::Checking(rx, manual);
+    }
+
+    /// Help › Check for updates: asks GitHub when automatic updates are on, else opens the page.
+    fn check_updates_clicked(&mut self) {
+        if self.cfg.auto_update {
+            self.start_update_check(true);
+        } else {
+            platform::open_path(std::path::Path::new(crate::update::RELEASES_PAGE));
+        }
+    }
+
+    fn set_auto_update(&mut self, on: bool) {
+        self.cfg.auto_update = on;
+        self.cfg.save();
+        if on && matches!(self.upd, Upd::Idle | Upd::Later) {
+            self.start_update_check(false);
+        }
+    }
+
+    /// Polls the background work and draws the banner when a version is available.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        match std::mem::replace(&mut self.upd, Upd::Idle) {
+            Upd::Checking(rx, manual) => match rx.try_recv() {
+                Ok(Ok(Some(r))) => self.upd = Upd::Available(r),
+                Ok(Ok(None)) => {
+                    if manual {
+                        let t = self.tf("upd_none", &[env!("CARGO_PKG_VERSION")]);
+                        self.toast(t, false);
+                    }
+                }
+                Ok(Err(e)) => {
+                    if manual {
+                        let t = self.tf("upd_check_failed", &[&e]);
+                        self.toast(t, true);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.upd = Upd::Checking(rx, manual);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(300));
+                }
+                Err(_) => {}
+            },
+            Upd::Downloading(r, rx) => match rx.try_recv() {
+                Ok(Ok(path)) => {
+                    let exe = std::env::current_exe().unwrap_or_default();
+                    match crate::update::install(&path, &exe) {
+                        Ok(()) => {
+                            self.persist();
+                            self.allow_close = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            self.upd = Upd::Idle;
+                        }
+                        Err(e) => {
+                            self.modal = Some(Modal::Error(self.tf("upd_install_failed", &[&e])));
+                            self.upd = Upd::Available(r);
+                        }
+                    }
+                }
+                Ok(Err(e)) => {
+                    let why = match e.as_str() {
+                        "sha_mismatch" => self.t("upd_sha_mismatch").to_string(),
+                        "sha_missing" => self.t("upd_sha_missing").to_string(),
+                        _ => e,
+                    };
+                    self.modal = Some(Modal::Error(self.tf("upd_download_failed", &[&why])));
+                    self.upd = Upd::Available(r);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.upd = Upd::Downloading(r, rx);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                Err(_) => self.upd = Upd::Available(r),
+            },
+            other => self.upd = other,
+        }
+        let (rel, busy) = match &self.upd {
+            Upd::Available(r) => (r.clone(), false),
+            Upd::Downloading(r, _) => (r.clone(), true),
+            _ => return,
+        };
+        egui::Panel::top("update").exact_size(38.0).frame(egui::Frame::new().fill(alpha(ACCENT, 28)).inner_margin(egui::Margin::symmetric(14, 5)).stroke(Stroke::new(1.0, alpha(ACCENT, 120)))).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                if busy {
+                    ui.spinner();
+                    ui.label(RichText::new(self.tf("upd_downloading", &[&rel.version])).color(TEXT));
+                    return;
+                }
+                ui.label(RichText::new(self.tf("upd_available", &[&rel.version, env!("CARGO_PKG_VERSION")])).color(TEXT).strong());
+                let dcs = self.env.dcs_running;
+                let tip = if dcs { self.t("upd_install_dcs") } else { self.t("upd_install_tip") };
+                if ui.add_enabled(!dcs, theme::primary_button(self.t("upd_install"))).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let r2 = rel.clone();
+                    let dir = platform::config_dir().join("update");
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::update::download(&r2, &dir));
+                    });
+                    self.upd = Upd::Downloading(rel.clone(), rx);
+                }
+                if ui.button(self.t("upd_notes")).on_hover_text(&rel.page).clicked() {
+                    platform::open_path(std::path::Path::new(&rel.page));
+                }
+                if ui.button(self.t("upd_later")).clicked() {
+                    self.upd = Upd::Later;
+                }
+            });
+        });
     }
 
     pub fn lang(&self) -> Lang {
@@ -1798,6 +1935,14 @@ impl App {
                         }
                         if ui.button(self.t("link_discord")).on_hover_text(DISCORD_URL).clicked() {
                             platform::open_path(std::path::Path::new(DISCORD_URL));
+                        }
+                        ui.separator();
+                        if ui.button(self.t("m_check_updates")).on_hover_text(self.t(if self.cfg.auto_update { "m_check_updates_tip_on" } else { "m_check_updates_tip_off" })).clicked() {
+                            self.check_updates_clicked();
+                        }
+                        let mut au = self.cfg.auto_update;
+                        if ui.checkbox(&mut au, self.t("auto_update")).on_hover_text(self.t("auto_update_tip")).changed() {
+                            self.set_auto_update(au);
                         }
                         ui.separator();
                         if ui.button(self.t("m_about")).clicked() {
@@ -3484,6 +3629,17 @@ impl App {
                             platform::open_path(std::path::Path::new(DISCORD_URL));
                         }
                     });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let mut au = self.cfg.auto_update;
+                        if ui.checkbox(&mut au, self.t("auto_update")).on_hover_text(self.t("auto_update_tip")).changed() {
+                            self.set_auto_update(au);
+                        }
+                        if ui.button(self.t("m_check_updates")).clicked() {
+                            self.check_updates_clicked();
+                        }
+                    });
+                    ui.label(RichText::new(self.t(if self.cfg.auto_update { "privacy_on" } else { "privacy_off" })).size(11.5).color(MUTED));
                     ui.add_space(4.0);
                     ui.label(RichText::new(self.tf("label_colon", &[self.t("config_file"), &Config::path().display().to_string()])).monospace().size(11.0).color(DIM));
                     let (_, ok) = buttons(ui, "", self.t("close"));
@@ -3750,6 +3906,7 @@ impl App {
         }
         if self.mode == Mode::Bindings {
             self.menu_bar(ui);
+            self.update_banner(ui);
             self.bindings_tab(ui);
             self.modals(&ctx);
             self.toasts(&ctx);
@@ -3774,6 +3931,7 @@ impl App {
             self.handle_keys(&ctx);
         }
         self.menu_bar(ui);
+        self.update_banner(ui);
         self.step_bar(ui);
         self.action_bar(ui);
         self.left_panel(ui);

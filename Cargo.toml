@@ -1,6 +1,6 @@
 [package]
 name = "dcs-display-mapper"
-version = "0.6.6"
+version = "0.6.7"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/FuchyBe/dcs-display-mapper"
 authors = ["Fabian Fuchs"]
@@ -18,6 +18,8 @@ serde_json = "1"
 regex = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.18", default-features = false }

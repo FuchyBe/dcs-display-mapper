@@ -87,7 +87,8 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/DCS-Display-Mapper.exe dist/
           cp assets/manual_fr.pdf dist/DCS-Display-Mapper-Manuel-FR.pdf
           cp assets/manual_en.pdf dist/DCS-Display-Mapper-Manual-EN.pdf
-          (cd dist && sha256sum *)
+          # the app's automatic update checks the exe against this file
+          (cd dist && sha256sum DCS-Display-Mapper.exe DCS-Display-Mapper-Manuel-FR.pdf DCS-Display-Mapper-Manual-EN.pdf > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - uses: actions/upload-artifact@v4
         with:
@@ -102,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           .github/scripts/release_notes.sh "$VER" dist/DCS-Display-Mapper.exe dist/DCS-Display-Mapper-Manuel-FR.pdf dist/DCS-Display-Mapper-Manual-EN.pdf > notes.md
-          files=(dist/DCS-Display-Mapper.exe dist/DCS-Display-Mapper-Manuel-FR.pdf dist/DCS-Display-Mapper-Manual-EN.pdf)
+          files=(dist/DCS-Display-Mapper.exe dist/DCS-Display-Mapper-Manuel-FR.pdf dist/DCS-Display-Mapper-Manual-EN.pdf dist/SHA256SUMS.txt)
           if gh release view "v$VER" > /dev/null 2>&1; then
             # a release made by hand on the site: fill it in
             gh release upload "v$VER" "${files[@]}" --clobber
