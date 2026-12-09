@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.6 — 2026-12-09
+
+- Help › Manual now opens the up-to-date manual: the one inside 0.6.5 did not yet have the section "Real shape of each display".
+
 ## 0.6.5 — 2026-12-09
 
 - New background option: a decorative **cockpit panel** instead of plain black behind DCS. Painted metal with grain and wear (yellow anti-corrosion primer and bare metal showing through, mostly at the edges and around the fasteners), a plain frame around each exported display, quarter-turn fasteners. Settings: colour (cockpit grey, dark grey, matte black), wear (0–100 %), fasteners on/off. The panel follows the displays and shows in the preview.
