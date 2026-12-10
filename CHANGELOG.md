@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.7.0 — 2026-12-10
+## 0.8.0 — 2026-12-10
+
+- **Wi-Fi tablets (prototype)**, View › "Wi-Fi tablets…", off by default. DDM captures the screen area of each placed exported display and serves it on the local network as a video stream (MJPEG, 15/30/60 frames/s). The tablet or phone scans a QR code, picks a display in its browser and shows it full screen: no app to install, several tablets at once. The address carries a secret key; "New key" changes it. The displays must sit on a monitor, real or virtual (a virtual display driver lets you use a monitor that does not exist). Sharing stops when you close DDM.
 
 - **Monitor unplugged or plugged back in**: DDM remembers the monitors of the last Apply and watches Windows every 2 seconds. A missing monitor gets a banner naming the exported displays that will not show in DCS, and applying is paused. Plugged back in at another place or under another Windows name, the monitor is recognised by its size, its frames follow it and DDM applies again by itself (when DCS closes if it is running). Can be turned off in View › "Put the monitors back in order automatically". A tablet used as an extended display (USB or Wi-Fi) is handled like any monitor.
 - New **Advanced exports (beta)** tab, step 1: a read-only scan. For each installed aircraft, DDM lists the cockpit displays declared in its files and tells which are already exported, which could be exported after changing the aircraft's files (RWR, DED, IFEI, EUFD…), and which cannot (HUD, compiled or encrypted scripts, files already changed by Helios or DCS-ExportScripts). Nothing is modified. "Save the report" / "Copy the report" give a text report (Windows user name hidden) to send on the Discord: the change itself comes in a next version, built on these reports.

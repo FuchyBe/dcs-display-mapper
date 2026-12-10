@@ -58,6 +58,20 @@ pub struct Config {
     /// a monitor plugged in again elsewhere: move its frames and apply again by itself
     #[serde(default = "yes")]
     pub auto_fix_monitors: bool,
+    /// Wi-Fi tablets: port, images per second and the key carried by the URLs
+    #[serde(default = "wifi_port")]
+    pub wifi_port: u16,
+    #[serde(default = "wifi_fps")]
+    pub wifi_fps: u32,
+    #[serde(default)]
+    pub wifi_token: String,
+}
+
+fn wifi_port() -> u16 {
+    8790
+}
+fn wifi_fps() -> u32 {
+    30
 }
 
 fn yes() -> bool {
@@ -797,6 +811,8 @@ pub enum Upd {
 }
 
 pub enum Modal {
+    /// Wi-Fi tablets window
+    Wifi,
     Welcome,
     ConfirmApply,
     Applied { path: String, w: i64, h: i64, appset: bool },
@@ -919,6 +935,8 @@ pub struct App {
     mon_apply_pending: bool,
     /// a new monitor set seen once, waiting to be confirmed by the next look
     mon_seen: Option<Vec<Monitor>>,
+    /// Wi-Fi tablets server (None = off; never started by itself)
+    wifi: Option<crate::stream::Server>,
     pub mode: Mode,
     /// visible-area wizard (bezel calibration), see visible_wizard()
     vis: Option<VisWizard>,
@@ -981,6 +999,7 @@ impl App {
             mon_missing: vec![],
             mon_apply_pending: false,
             mon_seen: None,
+            wifi: None,
             mode: Mode::Displays,
             vis: None,
             vis_prompted: false,
@@ -1616,6 +1635,120 @@ impl App {
 
     // ------------------------------------------------------------ actions
 
+    /// Frames the Wi-Fi tablets can show (placed exported displays).
+    fn wifi_regions(&self) -> Vec<crate::stream::Region> {
+        let mut out: Vec<crate::stream::Region> = vec![];
+        for s in self.layout.slots.iter().filter(|s| s.enabled && !s.center) {
+            let first = s.names.first().map(String::as_str).unwrap_or("");
+            let mut id = crate::stream::region_id(first, s.id);
+            if out.iter().any(|r| r.id == id) {
+                id = format!("{id}_{}", s.id);
+            }
+            let (x, y, w, h) = s.image();
+            out.push(crate::stream::Region { id, label: s.names.join(" / "), x: x.round() as i32, y: y.round() as i32, w: w.round() as i32, h: h.round() as i32 });
+        }
+        out
+    }
+
+    fn wifi_start(&mut self) {
+        if self.cfg.wifi_token.len() < 8 {
+            self.cfg.wifi_token = crate::stream::new_token();
+            self.cfg.save();
+        }
+        match crate::stream::Server::start(self.cfg.wifi_port, &self.cfg.wifi_token, self.cfg.wifi_fps) {
+            Ok(s) => {
+                s.set_regions(self.wifi_regions());
+                self.wifi = Some(s);
+            }
+            Err(e) => {
+                let t = self.tf("wifi_failed", &[&self.cfg.wifi_port.to_string(), &e]);
+                self.toast(t, true);
+            }
+        }
+    }
+
+    fn wifi_url(&self) -> Option<String> {
+        let s = self.wifi.as_ref()?;
+        let ip = crate::stream::local_ip().unwrap_or_else(|| "127.0.0.1".into());
+        Some(format!("http://{ip}:{}/?k={}", s.port, s.token()))
+    }
+
+    fn wifi_window(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut close = false;
+        ui.add(egui::Label::new(RichText::new(self.t("wifi_intro")).color(TEXT)).wrap());
+        ui.add_space(6.0);
+        let mut on = self.wifi.is_some();
+        if ui.checkbox(&mut on, RichText::new(self.t("wifi_on")).strong()).changed() {
+            if on {
+                self.wifi_start();
+            } else {
+                self.wifi = None;
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(self.t("wifi_fps"));
+            let mut fps = self.cfg.wifi_fps;
+            egui::ComboBox::from_id_salt("wifi_fps").selected_text(fps.to_string()).show_ui(ui, |ui| {
+                for f in [15, 30, 60] {
+                    ui.selectable_value(&mut fps, f, f.to_string());
+                }
+            });
+            if fps != self.cfg.wifi_fps {
+                self.cfg.wifi_fps = fps;
+                self.cfg.save();
+                if let Some(s) = &self.wifi {
+                    s.set_fps(fps);
+                }
+            }
+            ui.label(self.t("wifi_port"));
+            let mut port = self.cfg.wifi_port as i32;
+            if ui.add_enabled(self.wifi.is_none(), egui::DragValue::new(&mut port).range(1024..=65535)).changed() {
+                self.cfg.wifi_port = port as u16;
+                self.cfg.save();
+            }
+        });
+        if let Some(url) = self.wifi_url() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if let Some(q) = crate::stream::qr(&url) {
+                    let cell = 5.0;
+                    let size = egui::vec2(q.len() as f32 * cell, q.len() as f32 * cell);
+                    let (r, p) = ui.allocate_painter(size, egui::Sense::hover());
+                    p.rect_filled(r.rect, 0.0, egui::Color32::WHITE);
+                    for (y, row) in q.iter().enumerate() {
+                        for (x, dark) in row.iter().enumerate() {
+                            if *dark {
+                                p.rect_filled(egui::Rect::from_min_size(r.rect.min + egui::vec2(x as f32 * cell, y as f32 * cell), egui::vec2(cell, cell)), 0.0, egui::Color32::BLACK);
+                            }
+                        }
+                    }
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(self.t("wifi_scan")).color(TEXT));
+                    ui.label(RichText::new(&url).monospace().size(12.0).color(ACCENT));
+                    if ui.small_button(self.t("wifi_copy")).clicked() {
+                        ui.ctx().copy_text(url.clone());
+                    }
+                    let n = self.wifi.as_ref().map(|s| s.viewers()).unwrap_or(0);
+                    ui.label(RichText::new(self.tf("wifi_viewers", &[&n.to_string()])).color(MUTED));
+                    if ui.small_button(self.t("wifi_new_key")).on_hover_text(self.t("wifi_new_key_tip")).clicked() {
+                        self.cfg.wifi_token = crate::stream::new_token();
+                        self.cfg.save();
+                        self.wifi = None;
+                        self.wifi_start();
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(self.t("wifi_note")).size(12.0).color(MUTED)).wrap());
+        }
+        ui.add_space(8.0);
+        if ui.button(self.t("close")).clicked() {
+            close = true;
+        }
+        close
+    }
+
     /// Compares the monitors with those of the last Apply: missing ones get a banner; once all
     /// are back, frames follow a monitor that came back elsewhere, and DCS is updated.
     fn check_monitors(&mut self, startup: bool) {
@@ -2007,6 +2140,9 @@ impl App {
                         if ui.button(self.t("zoom_fit")).clicked() {
                             self.zoom = 1.0;
                             self.pan = egui::Vec2::ZERO;
+                        }
+                        if ui.button(self.t("m_wifi")).on_hover_text(self.t("m_wifi_tip")).clicked() {
+                            self.modal = Some(Modal::Wifi);
                         }
                         let mut af = self.cfg.auto_fix_monitors;
                         if ui.checkbox(&mut af, self.t("auto_fix_monitors")).on_hover_text(self.t("auto_fix_monitors_tip")).changed() {
@@ -3727,6 +3863,12 @@ impl App {
                         keep = false;
                     }
                 }
+                Modal::Wifi => {
+                    ui.heading(self.t("wifi_title"));
+                    if self.wifi_window(ui) {
+                        keep = false;
+                    }
+                }
                 Modal::About => {
                     ui.heading(format!("DCS Display Mapper {}", env!("CARGO_PKG_VERSION")));
                     ui.label(self.t("about_text"));
@@ -4080,6 +4222,9 @@ impl App {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
+        if let Some(w) = &self.wifi {
+            w.set_regions(self.wifi_regions());
+        }
         if now - self.last_poll > 2.0 {
             self.last_poll = now;
             let was = self.env.dcs_running;

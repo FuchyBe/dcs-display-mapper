@@ -254,6 +254,13 @@ UIMainView = Viewports.Center</pre></li>
 <li><b>You plug it back in at the same place</b>: the banner goes and DDM confirms everything is in order.</li>
 <li><b>Windows puts it elsewhere or under another name</b> (DISPLAY4 now DISPLAY7, for example): DDM recognises it by its size, moves its frames with it, recomputes the DCS resolution and applies again by itself, original files backed up. If DCS is running, the update happens when it closes: restart DCS then.</li></ul>
 <p>The automatic fix is turned off in <b>View › Put the monitors back in order automatically</b>; DDM then only moves the frames and lets you apply. It also does not happen when you have unapplied changes. A tablet connected as an extended display (USB or Wi-Fi, with DisplayLink, spacedesk, SuperDisplay…) is a monitor like the others.</p>
+<h2>Wi-Fi tablets (prototype)</h2>
+<p><b>View › Wi-Fi tablets…</b> sends the picture of each exported display over your local network. A tablet or phone shows it in its browser, with no app to install. It is off by default.</p>
+<ul><li>Tick <b>Share the exported displays over Wi-Fi</b>. On first sharing, Windows asks to allow DDM on the network: choose "Private networks".</li>
+<li>Scan the <b>QR code</b> with the tablet, then tap the display you want (DDI, TID, EUFD…). It shows full screen; tap the picture for true full screen. Several tablets can connect at once.</li>
+<li><b>Frames/s</b>: 15, 30 or 60. 30 is enough for an MFD; lower it if the Wi-Fi is weak.</li>
+<li>The address carries a <b>secret key</b>: only devices that know it see the displays. <b>New key</b> changes it (tablets must scan again).</li></ul>
+<p>DDM copies what the monitor under each exported display shows, so the displays must sit on a monitor. To avoid giving them a real one, install a virtual display driver (for example Virtual Display Driver): Windows sees one more monitor, you place the displays on it in DDM, and only the tablets show them. Sharing stops when you close DDM.</p>
 <h2>Advanced exports (beta)</h2>
 <p>By default DCS exports only some cockpit displays. Others (RWR, DED, IFEI, EUFD, UFC…) can be exported by changing the aircraft's files in the DCS install folder. A coming version of DDM will make that change for you, with a backup of the original files. Good to know: the change fails the integrity check of protected servers, DCS updates put the original files back, and it needs administrator rights.</p>
 <p>For now, the <b>Advanced exports</b> tab does <b>step 1: a scan only</b>. It changes nothing.</p>

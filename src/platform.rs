@@ -249,3 +249,95 @@ mod imp {
 }
 
 pub use imp::*;
+
+/// Grabs screen areas for the Wi-Fi tablets (desktop pixels, BGRA rows top-down).
+#[cfg(windows)]
+pub struct ScreenGrab {
+    cache: std::collections::HashMap<(i32, i32), (windows_sys::Win32::Graphics::Gdi::HDC, windows_sys::Win32::Graphics::Gdi::HBITMAP, *mut u8)>,
+}
+
+#[cfg(windows)]
+impl Default for ScreenGrab {
+    fn default() -> Self {
+        ScreenGrab { cache: Default::default() }
+    }
+}
+
+#[cfg(windows)]
+impl ScreenGrab {
+    pub fn capture(&mut self, x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return None;
+            }
+            if !self.cache.contains_key(&(w, h)) {
+                let mem = CreateCompatibleDC(screen);
+                let mut bi: BITMAPINFO = std::mem::zeroed();
+                bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                bi.bmiHeader.biWidth = w;
+                bi.bmiHeader.biHeight = -h; // top-down
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+                let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+                let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+                if mem.is_null() || bmp.is_null() || bits.is_null() {
+                    ReleaseDC(std::ptr::null_mut(), screen);
+                    return None;
+                }
+                SelectObject(mem, bmp as HGDIOBJ);
+                self.cache.insert((w, h), (mem, bmp, bits as *mut u8));
+            }
+            let (mem, _, bits) = self.cache[&(w, h)];
+            let ok = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            if ok == 0 {
+                return None;
+            }
+            GdiFlush();
+            Some(std::slice::from_raw_parts(bits, (w * h * 4) as usize).to_vec())
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ScreenGrab {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        for (_, (mem, bmp, _)) in self.cache.drain() {
+            unsafe {
+                DeleteObject(bmp as HGDIOBJ);
+                DeleteDC(mem);
+            }
+        }
+    }
+}
+
+/// Test pattern instead of the screen (other systems): moving bar and a frame counter.
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct ScreenGrab {
+    n: u32,
+}
+
+#[cfg(not(windows))]
+impl ScreenGrab {
+    pub fn capture(&mut self, x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
+        self.n = self.n.wrapping_add(1);
+        let bar = (self.n as i32 * 4) % w.max(1);
+        let mut v = vec![0u8; (w * h * 4) as usize];
+        for yy in 0..h {
+            for xx in 0..w {
+                let i = ((yy * w + xx) * 4) as usize;
+                let on = (xx - bar).abs() < 6;
+                v[i] = if on { 60 } else { ((xx + x) % 256) as u8 / 3 };
+                v[i + 1] = if on { 220 } else { ((yy + y) % 256) as u8 / 3 };
+                v[i + 2] = if on { 150 } else { 30 };
+                v[i + 3] = 255;
+            }
+        }
+        Some(v)
+    }
+}
