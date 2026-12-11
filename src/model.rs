@@ -18,10 +18,14 @@ pub struct Slot {
     pub lock: bool,
     pub aspect: f32,
     pub enabled: bool,
+    /// a cockpit view (Center, or Left / Right… when the cockpit spans several monitors)
     pub center: bool,
     /// black frame inside the slot, per side: left, top, right, bottom (px)
     #[serde(default)]
     pub margin: [f32; 4],
+    /// cockpit view only: how far the view turns, in screen widths (DCS viewDx; Left = −1)
+    #[serde(default)]
+    pub view_dx: f32,
 }
 
 impl Slot {
@@ -56,11 +60,25 @@ pub struct Layout {
     pub filename: String,
     pub aircraft: BTreeMap<String, bool>, // module id -> used (missing = used)
     pub slots: Vec<Slot>,
+    /// cockpit view on several monitors
+    #[serde(default)]
+    pub views: Views,
+}
+
+/// How the cockpit view covers several monitors.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Views {
+    /// one wide picture over all of them (else one view per monitor, each turned to its side)
+    #[serde(default)]
+    pub stretched: bool,
+    /// width of the frame between two screens, in pixels of the screen (bezel compensation)
+    #[serde(default)]
+    pub bezel: f32,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { name: "Cockpit + exports".into(), filename: "DDM_cockpit".into(), aircraft: BTreeMap::new(), slots: vec![] }
+        Layout { name: "Cockpit + exports".into(), filename: "DDM_cockpit".into(), aircraft: BTreeMap::new(), slots: vec![], views: Views::default() }
     }
 }
 
@@ -271,7 +289,7 @@ pub fn ensure_slots(l: &mut Layout, names: &[String]) -> usize {
 
 /// A new frame, with the real shape of its displays when known (else square).
 pub fn new_slot(id: u32, names: Vec<String>) -> Slot {
-    let mut s = Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4] };
+    let mut s = Slot { id, names, x: 0., y: 0., w: 400., h: 400., lock: true, aspect: 1.0, enabled: true, center: false, margin: [0.0; 4], view_dx: 0.0 };
     apply_real_aspect(&mut s);
     s.h = (s.w / s.aspect).round();
     s
@@ -330,20 +348,14 @@ pub fn auto_layout_with(l: &mut Layout, monitors: &[Monitor], modules: &[Module]
     let at = |m: &Monitor| attr_of(attrs, m);
     let usable: Vec<&Monitor> = monitors.iter().filter(|m| at(m) != MonAttr::Unused).collect();
     let prim = usable.iter().copied().find(|m| at(m) == MonAttr::Main).or_else(|| usable.iter().copied().find(|m| m.primary)).or(usable.first().copied());
-    let mut c = new_slot(id, vec!["Center".into()]);
-    id += 1;
-    c.center = true;
-    c.lock = false;
-    match prim {
-        Some(p) => fit_in(&mut c, p.into()),
-        None => {
-            c.w = 1920.;
-            c.h = 1080.;
-            c.aspect = 1920. / 1080.;
-        }
+    // cockpit view: every monitor marked "Cockpit view" (else the primary)
+    let mut view_mons: Vec<&Monitor> = usable.iter().copied().filter(|m| at(m) == MonAttr::Main).collect();
+    if view_mons.is_empty() {
+        view_mons.extend(prim);
     }
-    slots.push(c);
-    let sec: Vec<&Monitor> = usable.iter().copied().filter(|m| Some(*m) != prim).collect();
+    let views = build_views(&view_mons, view_mons.iter().copied().find(|m| m.primary), &l.views, &mut id);
+    slots.extend(views);
+    let sec: Vec<&Monitor> = usable.iter().copied().filter(|m| !view_mons.contains(m)).collect();
     let with = |a: MonAttr| sec.iter().copied().find(|m| at(m) == a);
     let auto_sec: Vec<&Monitor> = sec.iter().copied().filter(|m| at(m) == MonAttr::Auto).collect();
     let mut squares: Vec<&Monitor> = auto_sec.iter().copied().filter(|m| {
@@ -507,14 +519,98 @@ pub fn dcs_rects(l: &Layout, monitors: &[Monitor]) -> Vec<Rect> {
     }).collect()
 }
 
+/// Cockpit view slots over these monitors: one Center for a single monitor (or the stretched
+/// mode, over the box around them all); else one view per monitor, Center on the primary (or
+/// the middle one), Left / Right… outwards, turned by one screen width plus the bezels.
+pub fn build_views(mons: &[&Monitor], prim: Option<&Monitor>, v: &Views, id: &mut u32) -> Vec<Slot> {
+    let mut mons: Vec<&Monitor> = mons.to_vec();
+    mons.sort_by_key(|m| (m.x, m.y));
+    let mut make = |name: String, r: MRect, dx: f32| {
+        let mut c = new_slot(*id, vec![name]);
+        *id += 1;
+        c.center = true;
+        c.lock = false;
+        (c.x, c.y, c.w, c.h) = (r.x, r.y, r.w, r.h);
+        c.aspect = r.w / r.h.max(1.0);
+        c.view_dx = dx;
+        c
+    };
+    if mons.is_empty() {
+        return vec![make("Center".into(), MRect { x: 0., y: 0., w: 1920., h: 1080. }, 0.0)];
+    }
+    if mons.len() == 1 || v.stretched {
+        let x0 = mons.iter().map(|m| m.x).min().unwrap_or(0);
+        let y0 = mons.iter().map(|m| m.y).max().unwrap_or(0);
+        let x1 = mons.iter().map(|m| m.x + m.w).max().unwrap_or(0);
+        let y1 = mons.iter().map(|m| m.y + m.h).min().unwrap_or(0);
+        // the box common to all of them: no part of the picture off a screen
+        let r = MRect { x: x0 as f32, y: y0 as f32, w: (x1 - x0) as f32, h: (y1 - y0).max(1) as f32 };
+        return vec![make("Center".into(), r, 0.0)];
+    }
+    let ci = mons.iter().position(|m| Some(*m) == prim).unwrap_or(mons.len() / 2);
+    let cw = mons[ci].w as f32;
+    let step = 1.0 + v.bezel.max(0.0) / cw.max(1.0);
+    mons.iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let off = i as i32 - ci as i32;
+            make(crate::dcs::view_name(off), (*m).into(), off as f32 * step)
+        })
+        .collect()
+}
+
+/// Cockpit views over the monitors marked "Cockpit view" (none marked: the primary), replacing
+/// the current ones. Exported displays are left where they are.
+pub fn set_views(l: &mut Layout, monitors: &[Monitor], attrs: &[MonAttrEntry]) {
+    let mut mons: Vec<&Monitor> = monitors.iter().filter(|m| attr_of(attrs, m) == MonAttr::Main).collect();
+    let prim = monitors.iter().find(|m| m.primary).or(monitors.first());
+    if mons.is_empty() {
+        mons.extend(prim);
+    }
+    let prim = mons.iter().copied().find(|m| m.primary).or(mons.first().copied());
+    let mut id = l.slots.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    let views = build_views(&mons, prim, &l.views.clone(), &mut id);
+    l.slots.retain(|s| !s.center);
+    for (i, v) in views.into_iter().enumerate() {
+        l.slots.insert(i, v);
+    }
+}
+
+/// Monitors covered by a cockpit view (they get no black background or panel).
+pub fn view_monitors<'a>(l: &Layout, monitors: &'a [Monitor]) -> Vec<&'a Monitor> {
+    monitors
+        .iter()
+        .filter(|m| l.slots.iter().any(|s| s.enabled && s.center && s.x < (m.x + m.w) as f32 && s.x + s.w > m.x as f32 && s.y < (m.y + m.h) as f32 && s.y + s.h > m.y as f32))
+        .collect()
+}
+
+/// Rebuilds the cockpit views over the monitors they cover now (after a change of mode or bezel).
+pub fn rebuild_views(l: &mut Layout, monitors: &[Monitor]) {
+    let mons: Vec<Monitor> = view_monitors(l, monitors).into_iter().cloned().collect();
+    if mons.is_empty() {
+        return;
+    }
+    let prim = mons.iter().find(|m| m.primary).or(mons.first());
+    let refs: Vec<&Monitor> = mons.iter().collect();
+    let mut id = l.slots.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    let views = build_views(&refs, prim, &l.views.clone(), &mut id);
+    l.slots.retain(|s| !s.center);
+    for (i, v) in views.into_iter().enumerate() {
+        l.slots.insert(i, v);
+    }
+}
+
 /// Rects for the Lua file (one per name; the Center slot first).
 pub fn rects(l: &Layout) -> Vec<Rect> {
     let mut out = vec![];
     for s in l.slots.iter().filter(|s| s.enabled) {
         let (ix, iy, iw, ih) = s.image();
-        let r = |n: &str| Rect { name: n.into(), x: ix as f64, y: iy as f64, w: iw as f64, h: ih as f64 };
+        let r = |n: &str| Rect { name: n.into(), x: ix as f64, y: iy as f64, w: iw as f64, h: ih as f64, dx: None };
         if s.center {
-            out.insert(0, r("Center"));
+            let name = s.names.first().filter(|n| crate::dcs::is_view_name(n)).cloned().unwrap_or_else(|| "Center".into());
+            let mut v = r(&name);
+            v.dx = Some(s.view_dx as f64);
+            out.insert(0, v);
         } else {
             for n in &s.names {
                 out.push(r(n));
@@ -529,7 +625,7 @@ pub fn rects(l: &Layout) -> Vec<Rect> {
 pub fn background_rects(l: &Layout, monitors: &[Monitor], all_secondary: bool) -> Vec<(f32, f32, f32, f32)> {
     monitors
         .iter()
-        .filter(|m| !m.primary)
+        .filter(|m| !m.primary && !view_monitors(l, monitors).contains(m))
         .filter(|m| all_secondary || l.slots.iter().any(|s| s.enabled && !s.center && s.x < (m.x + m.w) as f32 && s.x + s.w > m.x as f32 && s.y < (m.y + m.h) as f32 && s.y + s.h > m.y as f32))
         .map(|m| (m.x as f32, m.y as f32, m.w as f32, m.h as f32))
         .collect()
@@ -541,7 +637,8 @@ pub fn background_rects(l: &Layout, monitors: &[Monitor], all_secondary: bool) -
 pub fn mask_rects(l: &Layout, monitors: &[Monitor], all_secondary: bool) -> Vec<(f32, f32, f32, f32)> {
     let imgs: Vec<(f32, f32, f32, f32)> = l.slots.iter().filter(|s| s.enabled && !s.center).map(|s| s.image()).collect();
     let mut out = vec![];
-    for m in monitors.iter().filter(|m| !m.primary) {
+    let views = view_monitors(l, monitors);
+    for m in monitors.iter().filter(|m| !m.primary && !views.contains(m)) {
         let (mx, my, mw, mh) = (m.x as f32, m.y as f32, m.w as f32, m.h as f32);
         let inter: Vec<(f32, f32, f32, f32)> = imgs.iter().filter_map(|&(x, y, w, h)| {
             let (a, b) = (x.max(mx), y.max(my));
@@ -806,11 +903,12 @@ pub fn import_setup(sf: &SetupFile, monitors: &[Monitor]) -> Option<Vec<Slot>> {
     let mut id = 1;
     for v in &sf.viewports {
         let (x, y, w, h) = (v.x as f32, v.y as f32, v.w as f32, v.h as f32);
-        if v.name == "Center" {
-            let mut s = new_slot(id, vec!["Center".into()]);
+        if v.name == "Center" || (v.dx.is_some() && crate::dcs::is_view_name(&v.name)) {
+            let mut s = new_slot(id, vec![v.name.clone()]);
             s.center = true;
             s.lock = false;
             (s.x, s.y, s.w, s.h, s.aspect) = (x, y, w, h, w / h.max(1.));
+            s.view_dx = v.dx.unwrap_or(0.0) as f32;
             slots.insert(0, s);
             id += 1;
             continue;
@@ -993,6 +1091,44 @@ mod tests {
         auto_layout(&mut l2, &fabian(), &mods(), true);
         assert!(l2.slots.iter().all(|s| s.enabled));
         assert!(l2.slots.iter().filter(|s| !s.center).all(|s| fabian().iter().any(|m| inside(s, m))));
+    }
+
+    #[test]
+    fn cockpit_view_on_three_monitors() {
+        let m = |n: &str, x: i32, w: i32, primary: bool| Monitor { name: n.into(), x, y: 0, w, h: 1440, primary };
+        let mons = vec![m("L", -2560, 2560, false), m("C", 0, 2560, true), m("R", 2560, 2560, false), Monitor { name: "MFD".into(), x: 0, y: 1440, w: 800, h: 800, primary: false }];
+        let attrs: Vec<MonAttrEntry> = ["L", "C", "R"].iter().map(|n| MonAttrEntry { name: n.to_string(), attr: MonAttr::Main }).collect();
+        let mut l = Layout::default();
+        l.views.bezel = 64.0;
+        auto_layout_with(&mut l, &mons, &mods(), false, &attrs);
+        let views: Vec<&Slot> = l.slots.iter().filter(|s| s.center).collect();
+        assert_eq!(views.len(), 3);
+        let get = |n: &str| views.iter().find(|s| s.names[0] == n).unwrap();
+        assert_eq!(get("Left").rect(), (-2560., 0., 2560., 1440.));
+        assert!((get("Left").view_dx + 1.025).abs() < 0.001 && get("Center").view_dx == 0.0 && (get("Right").view_dx - 1.025).abs() < 0.001);
+        assert!(l.slots.iter().filter(|s| !s.center && s.enabled).all(|s| s.y >= 1440.0), "no export on a cockpit-view monitor");
+        // written as DCS views, read back as views
+        let lua = crate::dcs::generate_setup("n", &dcs_rects(&l, &mons), "t").unwrap();
+        assert!(lua.contains("  Left = {") && lua.contains("viewDx = -1.0250") && lua.contains("  Right = {") && lua.contains("UIMainView = Viewports.Center"));
+        let d = std::env::temp_dir().join(format!("ddm-views-{}.lua", std::process::id()));
+        std::fs::write(&d, &lua).unwrap();
+        let sf = crate::dcs::parse_setup(&d, true);
+        assert!(sf.not_importable.is_none(), "{:?}", sf.not_importable);
+        let back = import_setup(&sf, &mons).unwrap();
+        assert_eq!(back.iter().filter(|s| s.center).count(), 3);
+        let _ = std::fs::remove_file(&d);
+        assert_eq!(background_rects(&l, &mons, true).len(), 1, "only the MFD monitor gets a background");
+        // stretched: one Center over the three
+        l.views.stretched = true;
+        set_views(&mut l, &mons, &attrs);
+        let v: Vec<&Slot> = l.slots.iter().filter(|s| s.center).collect();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].rect(), (-2560., 0., 7680., 1440.));
+        // back to one monitor
+        set_views(&mut l, &mons, &[]);
+        assert_eq!(l.slots.iter().filter(|s| s.center).map(|s| s.rect()).collect::<Vec<_>>(), vec![(0., 0., 2560., 1440.)]);
+        assert_eq!(crate::dcs::view_name(-2), "Left2");
+        assert!(crate::dcs::is_view_name("Right3") && !crate::dcs::is_view_name("Right10") && !crate::dcs::is_view_name("RIGHT_MFCD"));
     }
 
     #[test]
@@ -1211,10 +1347,10 @@ mod tests {
     fn import_snaps_one_pixel() {
         let sf = SetupFile {
             viewports: vec![
-                Rect { name: "Center".into(), x: 0., y: 0., w: 3840., h: 2160. },
-                Rect { name: "F14_VDI".into(), x: 456., y: 2160., w: 800., h: 800. },
-                Rect { name: "F14_HSD".into(), x: 2455., y: 2160., w: 800., h: 800. },
-                Rect { name: "RIGHT_MFCD".into(), x: 2455., y: 2160., w: 800., h: 800. },
+                Rect { name: "Center".into(), x: 0., y: 0., w: 3840., h: 2160., dx: None },
+                Rect { name: "F14_VDI".into(), x: 456., y: 2160., w: 800., h: 800., dx: None },
+                Rect { name: "F14_HSD".into(), x: 2455., y: 2160., w: 800., h: 800., dx: None },
+                Rect { name: "RIGHT_MFCD".into(), x: 2455., y: 2160., w: 800., h: 800., dx: None },
             ],
             ..Default::default()
         };

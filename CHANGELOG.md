@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 — 2026-12-11
+
+- **Cockpit view on several monitors**: choose "Cockpit view" for each monitor in "Detected monitors". Two modes: one view per monitor with its real angle (Center, Left, Right…, like DCS's "3 Screens" file, the default) or one stretched view over all of them. Bezel compensation in pixels for the separate views. Exported displays, backgrounds and the monitor watch take the extra views into account, and multi-view MonitorSetup files (DCS's "3 Screens" included) can now be imported.
+
 ## 0.8.0 — 2026-12-10
 
 - **Wi-Fi tablets (prototype)**, View › "Wi-Fi tablets…", off by default. DDM captures the screen area of each placed exported display and serves it on the local network as a video stream (MJPEG, 15/30/60 frames/s). The tablet or phone scans a QR code, picks a display in its browser and shows it full screen: no app to install, several tablets at once. The address carries a secret key; "New key" changes it. The displays must sit on a monitor, real or virtual (a virtual display driver lets you use a monitor that does not exist). Sharing stops when you close DDM.

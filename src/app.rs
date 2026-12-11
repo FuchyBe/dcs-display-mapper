@@ -303,6 +303,14 @@ impl App {
                 self.cfg.mon_attrs.push(model::MonAttrEntry { name: m.name.clone(), attr: sel });
             }
             self.cfg.save();
+            // cockpit view added or taken off a monitor: the views follow at once
+            if sel == Main || cur == Main {
+                let attrs = self.cfg.mon_attrs.clone();
+                self.change(|l, mons| model::set_views(l, mons, &attrs));
+                let n = self.layout.slots.iter().filter(|s| s.center).count();
+                let t = if n > 1 { self.tf("views_set", &[&n.to_string()]) } else { self.t("views_single").to_string() };
+                self.toast(t, false);
+            }
         }
     }
 
@@ -1522,7 +1530,42 @@ impl App {
         }
     }
 
+    /// Cockpit view over several monitors: separate views or one stretched picture, bezels.
+    fn views_ui(&mut self, ui: &mut egui::Ui) {
+        let n_views = self.layout.slots.iter().filter(|s| s.enabled && s.center).count();
+        let marked = self.env.monitors.iter().filter(|m| model::attr_of(&self.cfg.mon_attrs, m) == model::MonAttr::Main).count();
+        if n_views < 2 && marked < 2 {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(self.tf("views_title", &[&marked.max(n_views).to_string()])).size(12.0).color(ACCENT).strong());
+        let mut v = self.layout.views.clone();
+        ui.radio_value(&mut v.stretched, false, self.t("views_separate")).on_hover_text(self.t("views_separate_tip"));
+        ui.radio_value(&mut v.stretched, true, self.t("views_stretched")).on_hover_text(self.t("views_stretched_tip"));
+        if !v.stretched {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.t("views_bezel")).size(11.5)).on_hover_text(self.t("views_bezel_tip"));
+                ui.add(egui::DragValue::new(&mut v.bezel).range(0.0..=400.0).speed(1.0).suffix(" px"));
+            });
+        }
+        if v != self.layout.views {
+            let attrs = self.cfg.mon_attrs.clone();
+            self.change(|l, mons| {
+                l.views = v;
+                model::set_views(l, mons, &attrs);
+            });
+        }
+        ui.add_space(4.0);
+    }
+
     fn slot_label(&self, s: &Slot) -> String {
+        if s.center {
+            if let Some(n) = s.names.first().filter(|n| n.as_str() != "Center" && crate::dcs::is_view_name(n)) {
+                let side = if n.starts_with("Left") { self.t("view_left") } else { self.t("view_right") };
+                let k = n.trim_start_matches("Left").trim_start_matches("Right");
+                return format!("{} — {}{}", self.t("role_main"), side, if k.is_empty() { String::new() } else { format!(" {k}") });
+            }
+        }
         // a frame of its own is named after its display (F14_VDI), a shared one after its role
         if !s.center && s.names.len() == 1 {
             return s.names[0].clone();
@@ -2281,6 +2324,7 @@ impl App {
                             });
                         });
                     }
+                    self.views_ui(ui);
                     ui.horizontal_wrapped(|ui| {
                         if ui.small_button(self.t("m_redetect")).clicked() {
                             self.detect(false);
@@ -4428,7 +4472,7 @@ mod key_tests {
     use super::*;
 
     fn slot(lock: bool) -> Slot {
-        Slot { id: 1, names: vec![], x: 100., y: 100., w: 400., h: 300., lock, aspect: 4. / 3., enabled: true, center: false, margin: [0.0; 4] }
+        Slot { id: 1, names: vec![], x: 100., y: 100., w: 400., h: 300., lock, aspect: 4. / 3., enabled: true, center: false, margin: [0.0; 4], view_dx: 0.0 }
     }
 
     #[test]
