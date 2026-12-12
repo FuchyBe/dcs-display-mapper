@@ -1,6 +1,6 @@
 [package]
 name = "dcs-display-mapper"
-version = "0.8.1"
+version = "0.9.0"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/FuchyBe/dcs-display-mapper"
 authors = ["Fabian Fuchs"]

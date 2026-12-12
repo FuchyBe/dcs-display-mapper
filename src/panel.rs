@@ -40,7 +40,7 @@ impl Default for PanelStyle {
 
 // ---------------------------------------------------------------- noise
 
-fn hash(x: i32, y: i32, seed: u32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
@@ -48,7 +48,7 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
     (h & 0x00ff_ffff) as f32 / 16_777_215.0
 }
 
-fn vnoise(x: f32, y: f32, seed: u32) -> f32 {
+pub(crate) fn vnoise(x: f32, y: f32, seed: u32) -> f32 {
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
     let (fx, fy) = (x - xi as f32, y - yi as f32);
     let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
@@ -60,7 +60,7 @@ fn vnoise(x: f32, y: f32, seed: u32) -> f32 {
 }
 
 /// Fractal noise in 0..1; `scale` = size of the largest features in pixels.
-fn fbm(x: f32, y: f32, scale: f32, octaves: u32, seed: u32) -> f32 {
+pub(crate) fn fbm(x: f32, y: f32, scale: f32, octaves: u32, seed: u32) -> f32 {
     let (mut amp, mut tot, mut sum, mut s) = (1.0, 0.0, 0.0, scale);
     for o in 0..octaves {
         sum += amp * vnoise(x / s, y / s, seed.wrapping_add(o * 101));
@@ -71,20 +71,20 @@ fn fbm(x: f32, y: f32, scale: f32, octaves: u32, seed: u32) -> f32 {
     sum / tot
 }
 
-fn smooth(e0: f32, e1: f32, v: f32) -> f32 {
+pub(crate) fn smooth(e0: f32, e1: f32, v: f32) -> f32 {
     let t = ((v - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// Distance from (px,py) to a rectangle (0 inside).
-fn rect_dist(px: f32, py: f32, r: [f32; 4]) -> f32 {
+pub(crate) fn rect_dist(px: f32, py: f32, r: [f32; 4]) -> f32 {
     let dx = (r[0] - px).max(0.0).max(px - (r[0] + r[2]));
     let dy = (r[1] - py).max(0.0).max(py - (r[1] + r[3]));
     (dx * dx + dy * dy).sqrt()
 }
 
 /// Signed distance to a rounded rectangle (negative inside).
-fn rrect_sd(px: f32, py: f32, r: [f32; 4], rad: f32) -> f32 {
+pub(crate) fn rrect_sd(px: f32, py: f32, r: [f32; 4], rad: f32) -> f32 {
     let (cx, cy) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     let qx = (px - cx).abs() - (r[2] / 2.0 - rad);
     let qy = (py - cy).abs() - (r[3] / 2.0 - rad);
@@ -93,15 +93,15 @@ fn rrect_sd(px: f32, py: f32, r: [f32; 4], rad: f32) -> f32 {
     (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - rad
 }
 
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 impl Rng {
-    fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 >> 40) as f32 / 16_777_216.0
     }
-    fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub(crate) fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.next()
     }
 }

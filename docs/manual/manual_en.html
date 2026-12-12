@@ -25,7 +25,7 @@ th, td { border:1px solid #d3dbe1; padding: 3pt 6pt; text-align:left; vertical-a
 .legend span.dot { display:inline-block; width:10pt; height:10pt; border-radius:2px; margin-right:4pt; vertical-align:-1pt; }
 .toc li { margin: 1pt 0; }
 .badge { display:inline-block; background:#ffb020; color:#111; font-weight:700; border-radius:50%; width:13pt; height:13pt; text-align:center; font-size:8.5pt; line-height:13pt; }
-</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">User manual — place the DCS World exported displays on your monitors, and back up your HOTAS bindings</div><div class="ver">Version 0.6.5 · Windows · portable program (a single .exe file)</div></section>
+</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">User manual — place the DCS World exported displays on your monitors, and back up your HOTAS bindings</div><div class="ver">Version 0.9.0 · Windows · portable program (a single .exe file)</div></section>
 <section><h1>Contents</h1><ol class="toc">
 <li>What the app does</li><li>Before you start</li><li>Quick start in 3 steps</li><li>Visible area and role of each monitor</li><li>The window explained</li><li>Mouse and keyboard</li><li>Background behind DCS: black or cockpit panel</li><li>Several aircraft on the same screens</li><li>Apply to DCS: what gets written</li><li>Automatic checks and diagnostic</li><li>Backups and restore</li><li>Export, import, load an existing DCS file</li><li>DCS folders</li><li>HOTAS bindings (Bindings tab)</li><li>Troubleshooting and FAQ</li><li>Support</li><li>Cheat sheet</li></ol>
 <h2>What the app does</h2>
@@ -254,6 +254,19 @@ UIMainView = Viewports.Center</pre></li>
 <li><b>One stretched view</b>: one very wide picture over all the monitors. Simpler, but the edges are distorted; the monitors must sit side by side and have the same height.</li>
 <li><b>Bezel compensation</b> (separate views): the width in pixels of the plastic frame between two monitors, both edges added. The picture then skips the frame instead of being cut. Adjust it in flight until straight lines (horizon, runway edge) cross from one monitor to the next without a break.</li></ul>
 <p>If exported displays were placed on a monitor that became a cockpit view, run "Automatic layout" again. DCS's menus stay on the centre view; no background or panel is drawn on the cockpit-view monitors. DDM also reads such multi-view files back, DCS's "3 Screens" included.</p>
+<h2>MFD bezels (F-16, F/A-18) and touch screen</h2>
+<p>DDM can draw a <b>photorealistic bezel</b> around an exported display: the F-16 MFD or the F/A-18 DDI, with consistent wear (the most-pressed buttons are the most worn). On a touch screen (a Corsair Xeneon Edge, for example), its buttons drive DCS.</p>
+<ul><li>Select the exported display (LEFT_MFCD, RIGHT_MFCD…), then in the <b>Bezel (MFD frame)</b> section of the inspector pick <b>F-16 MFD</b> or <b>F/A-18 DDI</b>, then <b>Left display</b> or <b>Right display</b> (the MFD or DDI it controls in DCS).</li>
+<li><b>Wear</b>: from new to very worn.</li>
+<li><b>Fit the picture and its bezel on the monitor</b> makes the picture square and as large as possible, bezel included. On a Xeneon Edge (2560×720), two bezels fit side by side. An orange message tells you when the bezel goes past the monitor edge.</li>
+<li><b>Night lighting</b>: legends and outlines glow green in a dark cockpit.</li>
+<li>The bezels show while DCS is running, or all the time with <b>Show the bezels even without DCS</b>. They also show in the preview.</li></ul>
+<p><b>Touch</b> (<b>Touch: send the presses to DCS (DCS-BIOS)</b>, on by default): each button sends the cockpit command to DCS through <b>DCS-BIOS</b>. Nothing to bind in DCS. DCS-BIOS must be installed in Saved Games; DDM tells you whether it finds it. Without it, the bezel is decorative only.</p>
+<ul><li><b>OSBs and pushbuttons</b>: press and release, like the real button (long presses included).</li>
+<li><b>Rockers</b>: touch the upper or lower half (on the DDI, the DAY/NGT rocker sets the selector to DAY or NIGHT; GAIN and SYM do not exist on the F/A-18C DDI and do nothing).</li>
+<li><b>DDI OFF/BRT knob</b>: touch left to lower, right to raise, and hold to keep turning; or put a finger on the knob and slide right or up. Held on the left for two seconds, it goes to OFF.</li></ul>
+<p>The bezel never takes the focus: DCS keeps the keyboard and the joystick. Windows must know which monitor is the touch screen: <b>Tablet PC Settings › Setup</b>, then touch that screen when Windows asks. DCS must run windowed or borderless full screen (not exclusive full screen). Some servers block DCS-BIOS exports.</p>
+<figure><img src="img/bezels.jpg" alt=""><figcaption><b>Figure 49</b> — F-16 MFD bezels (top) and F/A-18 DDI bezels (bottom) on a 2560×720 Xeneon Edge.</figcaption></figure>
 <h2>Monitor unplugged or plugged back in</h2>
 <p>DDM remembers the monitors of your last "Apply in DCS" and watches Windows every two seconds, at start-up and while it is open.</p>
 <ul><li><b>A monitor is missing</b>: an orange banner says so, with the exported displays that will not show in DCS (for example "Monitor DISPLAY4 (800×800) unplugged: ABRIS, RIGHT_MFCD…"). "Apply in DCS" and the setting warnings are paused: nothing is written with a monitor missing.</li>
@@ -282,20 +295,20 @@ UIMainView = Viewports.Center</pre></li>
 <p>If the downloaded file does not match the SHA-256, it is refused and nothing changes. If DDM sits in a protected folder (Program Files), it cannot replace itself: put it in a folder of your own. To go back to the previous version, rename <code>DCS-Display-Mapper.old.exe</code>.</p>
 <h2>Load an existing DCS file</h2>
 <p>In the left panel, the drop-down “Load an existing DCS file” (“Choose…”) lists the <code>MonitorSetup</code> files of your Saved Games folder. Pick one, then confirm with “Load”: it replaces the current layout (<span class="kbd">Ctrl</span>+<span class="kbd">Z</span> to go back). Displays with identical coordinates are merged into one display with several names.</p>
-<div class="row"><figure class="half"><img src="img/en_importcombo.png" alt=""><figcaption><b>Figure 49</b> — The list of DCS files that can be loaded.</figcaption></figure><figure class="half"><img src="img/en_importconfirm.png" alt=""><figcaption><b>Figure 50</b> — Confirmation.</figcaption></figure></div>
+<div class="row"><figure class="half"><img src="img/en_importcombo.png" alt=""><figcaption><b>Figure 50</b> — The list of DCS files that can be loaded.</figcaption></figure><figure class="half"><img src="img/en_importconfirm.png" alt=""><figcaption><b>Figure 51</b> — Confirmation.</figcaption></figure></div>
 <p>Some files cannot be loaded (greyed entry; hover it to see why): computed values (formulas), multi-camera file, per-aircraft logic, no main view (Center), unreadable file.</p></section>
 <section><h1>DCS folders</h1>
 <p>Menu <b>File › DCS folders…</b>. Two folders are needed, each marked “valid folder” or “folder not found or wrong”:</p>
 <ul><li><b>“DCS install folder”</b>: where DCS World is installed (the app reads the aircraft list and their exportable displays there).</li><li><b>“DCS Saved Games folder”</b>: <code>Saved Games\DCS</code> or <code>Saved Games\DCS.openbeta</code>. The app finds it by itself thanks to the <code>dcs_variant.txt</code> file in the install folder.</li></ul>
 <p>“Browse…” opens the folder picker; “Save” validates and re-reads the aircraft (“Folders saved, aircraft rescanned”).</p>
-<figure class="half"><img src="img/en_folders.png" alt=""><figcaption><b>Figure 51</b> — The DCS folders window (test-bench paths).</figcaption></figure></section>
+<figure class="half"><img src="img/en_folders.png" alt=""><figcaption><b>Figure 52</b> — The DCS folders window (test-bench paths).</figcaption></figure></section>
 <section><h1>HOTAS bindings (Bindings tab)</h1>
 <p>The <b>Bindings</b> button, top left next to <b>Displays</b>, opens the second module: your HOTAS bindings, stored by DCS in <code>Saved Games\DCS\Config\Input</code>. The module is independent: if it hit an error, it stops on its own with a message and a “Retry” button, without touching the Displays module.</p>
 <h2>The status banner</h2>
 <p>At the top, one sentence says whether all is well (“DCS finds all your plugged-in devices”) or how many <b>devices are lost</b>, with their names. Below: the date of the last backup and the DCS state. The <b>Repair…</b>, <b>Back up now</b> and <b>Reload</b> buttons (redo the inventory after plugging a device in or changing bindings in DCS) are always at hand. Three tabs follow: <b>My bindings</b>, <b>Repair</b>, <b>Backups</b>.</p>
 <div class="note"><b>Lost device?</b> Windows gives each controller an identifier (the GUID). After a reinstall, another USB port or an update, it may give a new one: DCS then no longer finds the bindings made with the old one. Nothing is erased, but they are unused until attached to the right device again: that is the repair.</div>
 <h2>My bindings</h2>
-<figure class="wide"><img src="img/en_bind_mine.png" alt=""><figcaption><b>Figure 52</b> — My bindings: aircraft on the left, devices as chips, button → function table.</figcaption></figure>
+<figure class="wide"><img src="img/en_bind_mine.png" alt=""><figcaption><b>Figure 53</b> — My bindings: aircraft on the left, devices as chips, button → function table.</figcaption></figure>
 <ul><li><b>Aircraft</b> (left): each aircraft where you changed bindings, with a readable name (F/A-18C Hornet rather than FA-18C_hornet). The grey number is how many bindings you made; an amber <b style="color:#b07a10">!</b> flags a lost device in that aircraft.</li>
 <li><b>Chips</b>: one device per chip, with its number of bindings. Green: plugged in. Amber: lost. Grey: not plugged in. Blue: keyboard, mouse, head tracking. An amber banner reminds you that a lost device no longer works in DCS, with a <b>Repair…</b> button.</li>
 <li><b>The table</b>: for each button or axis (Button 5, X axis, Hat 1 up…), the function in the aircraft and the modifier if any. Axes are blue, listed first. A struck-through line is a DCS default binding you removed. <b>Search</b> filters by function or button.</li></ul>
@@ -306,15 +319,15 @@ UIMainView = Viewports.Center</pre></li>
 <li><b>See what will change</b>: the list aircraft by aircraft. “Moved as is” when nothing exists yet for the new GUID; “merged” when DCS already created bindings for it (you rebound a button in the meantime). Duplicate commands are listed in amber; the <b>On duplicates, keep the old binding</b> box (ticked by default) decides which one stays. Modifiers (modifiers.lua) are updated too.</li>
 <li><b>Repair</b> (DCS closed): a “before repair” backup is made first, then the files are attached to the new GUID in every aircraft. Restart DCS to check.</li>
 <li>If you don't like the result: <b>Undo the repair</b> puts everything back exactly as before.</li></ol>
-<div class="row"><figure class="half"><img src="img/en_bind_press.png" alt=""><figcaption><b>Figure 53</b> — Two devices with the same name: identify by pressing a button.</figcaption></figure><figure class="half"><img src="img/en_bind_preview.png" alt=""><figcaption><b>Figure 54</b> — What will change: two aircraft moved as is, one merge with a duplicate.</figcaption></figure></div>
-<figure class="wide"><img src="img/en_bind_repaired.png" alt=""><figcaption><b>Figure 55</b> — After the repair: the banner counts one lost device less, “Undo the repair” stays available.</figcaption></figure>
+<div class="row"><figure class="half"><img src="img/en_bind_press.png" alt=""><figcaption><b>Figure 54</b> — Two devices with the same name: identify by pressing a button.</figcaption></figure><figure class="half"><img src="img/en_bind_preview.png" alt=""><figcaption><b>Figure 55</b> — What will change: two aircraft moved as is, one merge with a duplicate.</figcaption></figure></div>
+<figure class="wide"><img src="img/en_bind_repaired.png" alt=""><figcaption><b>Figure 56</b> — After the repair: the banner counts one lost device less, “Undo the repair” stays available.</figcaption></figure>
 <p>Devices <b>not plugged in</b> are listed apart, folded: if they are just unplugged there is nothing to do, DCS finds their bindings again as soon as they are plugged back in. Only repair if the hardware was replaced or renamed.</p>
 <h2>Backups</h2>
 <p>A backup is a zip copy of the whole <code>Config\Input</code> folder, stored in <code>Saved Games\DCS\Config\DCS-Display-Mapper\input-snapshots</code>.</p>
 <ol><li><b>Back up now</b>: before a Windows reinstall, a DCS update or a hardware change.</li>
 <li><b>Restore</b> (DCS closed): a confirmation shows the date and number of files; the current state is backed up first (“before restore”), then <code>Config\Input</code> becomes exactly as on that date.</li>
 <li><b>Export…</b> copies the backup where you want (USB stick, other PC); <b>Import…</b> adds it to the list (“imported”). A zip with unsafe paths is refused.</li></ol>
-<figure class="wide"><img src="img/en_bind_backups.png" alt=""><figcaption><b>Figure 56</b> — Backups and operation history (automatic backup before a repair).</figcaption></figure>
+<figure class="wide"><img src="img/en_bind_backups.png" alt=""><figcaption><b>Figure 57</b> — Backups and operation history (automatic backup before a repair).</figcaption></figure>
 <p>The <b>history</b> on the right lists every backup, restore, repair, export and import, with the time.</p>
 <h2>Procedure: after reinstalling Windows</h2>
 <ol><li>Close DCS, plug in all your devices, open the <b>Bindings</b> tab.</li><li>The banner says how many devices are lost: click <b>Back up now</b>, then <b>Repair…</b>.</li><li>For each card, check the ticked device (or identify it with a press), click <b>See what will change</b>, then <b>Repair</b>.</li><li>Start DCS and check one or two controls. If something is wrong: <b>Undo the repair</b>, or restore the “before repair” backup.</li></ol>
@@ -322,7 +335,7 @@ UIMainView = Viewports.Center</pre></li>
 <section><h1>Troubleshooting and FAQ</h1>
 <h3>1. “Apply to DCS” is greyed out</h3>
 <p>Hover the button: the reason is shown, and also next to it. Causes: <b>DCS is running</b> (“Close DCS before applying.”, and the pill at the top right turns amber “DCS is running”); Saved Games folder not found; or a <b>red alert</b> to fix. As soon as DCS is closed the button re-enables by itself.</p>
-<div class="row"><figure class="half"><img src="img/en_running_top.png" alt=""><figcaption><b>Figure 57</b> — “DCS is running” pill.</figcaption></figure><figure class="half"><img src="img/en_running_bottom.png" alt=""><figcaption><b>Figure 58</b> — Apply greyed out with the reason shown.</figcaption></figure></div>
+<div class="row"><figure class="half"><img src="img/en_running_top.png" alt=""><figcaption><b>Figure 58</b> — “DCS is running” pill.</figcaption></figure><figure class="half"><img src="img/en_running_bottom.png" alt=""><figcaption><b>Figure 59</b> — Apply greyed out with the reason shown.</figcaption></figure></div>
 <h3>2. Nothing shows on the small screens in DCS</h3>
 <ul><li>The aircraft must <b>export</b> those displays: check it is ticked in “Aircraft used” and listed with a number of displays.</li><li>The DCS name of the display must be the one the aircraft knows (see “Several aircraft”).</li><li>DCS must not be fullscreen: the app sets <code>fullScreen = false</code>; check that “DCS now” says “up to date”.</li><li>Check that the right <code>Saved Games</code> folder is used (DCS or DCS.openbeta).</li></ul>
 <h3>3. I see the Windows wallpaper around an exported display</h3><p>Tick “Black background behind DCS (like Helios)” in the bottom bar (the app must stay open while flying), and “also on secondary monitors without a picture” to blacken unused monitors too. If no black background appears, check the status: “waiting for DCS” goes away as soon as DCS runs, or untick “only while DCS runs”.</p>

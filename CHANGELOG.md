@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 — 2026-12-12
+
+- **Photorealistic MFD bezels**: in the inspector, new "Bezel (MFD frame)" section for each exported display. F-16 MFD (square OSBs with their thin outline, GAIN/SYM/BRT/CON rockers) or F/A-18 DDI (cut top corners with the DAY/NGT and SYM rockers, OFF/BRT knob, GAIN and CONT rockers), left or right display, wear from new to very worn. The wear follows real use: the most-pressed buttons (F-16 format OSBs, DDI MENU) have polished, darkened faces and faded legends, the paint is rubbed where fingers rest. Optional night lighting: legends and outlines glow green. "Fit the picture and its bezel on the monitor" makes the picture as large as possible with its bezel (two bezels side by side on a 2560×720 Corsair Xeneon Edge). Bezels show while DCS runs (or always, as an option) and in the preview.
+- **Touch bezels through DCS-BIOS**: on a touch screen, each OSB, pushbutton, rocker and knob sends its cockpit command to DCS through DCS-BIOS (UDP on this PC only): nothing to bind in DCS. Presses and releases like the real buttons, rockers by upper or lower half, the DDI knob by touching left/right (hold to keep turning, two seconds on the left for OFF) or by sliding a finger. The bezel never takes the focus from DCS. DDM tells you whether DCS-BIOS is installed; without it the bezel is decorative.
+
 ## 0.8.1 — 2026-12-11
 
 - **Cockpit view on several monitors**: choose "Cockpit view" for each monitor in "Detected monitors". Two modes: one view per monitor with its real angle (Center, Left, Right…, like DCS's "3 Screens" file, the default) or one stretched view over all of them. Bezel compensation in pixels for the separate views. Exported displays, backgrounds and the monitor watch take the extra views into account, and multi-view MonitorSetup files (DCS's "3 Screens" included) can now be imported.

@@ -65,6 +65,15 @@ pub struct Config {
     pub wifi_fps: u32,
     #[serde(default)]
     pub wifi_token: String,
+    /// photorealistic bezels around exported displays, by display name (first name of the frame)
+    #[serde(default)]
+    pub bezels: std::collections::BTreeMap<String, crate::bezel::BezelCfg>,
+    /// night lighting of the bezels: legends back-lit in green
+    #[serde(default)]
+    pub bezel_night: bool,
+    /// show the bezels even when DCS is not running (default: only while DCS runs)
+    #[serde(default)]
+    pub bezels_always: bool,
 }
 
 fn wifi_port() -> u16 {
@@ -963,6 +972,45 @@ pub struct App {
     /// advanced exports scan: (result, report text, where the report was saved)
     adv: Option<(crate::advanced::Scan, String, Option<PathBuf>)>,
     panels: PanelCache,
+    bezel_tex: BezelCache,
+    bezel_touch: std::sync::Arc<std::sync::Mutex<BezelTouch>>,
+}
+
+/// Bezel pictures, one per exported display, rendered in the background.
+#[derive(Default)]
+struct BezelCache {
+    /// display name -> (what it was made for, texture)
+    done: std::collections::HashMap<String, (u64, egui::TextureHandle)>,
+    busy: std::collections::HashMap<String, u64>,
+    tx_rx: Option<(std::sync::mpsc::Sender<(String, u64, usize, usize, Vec<u8>)>, std::sync::mpsc::Receiver<(String, u64, usize, usize, Vec<u8>)>)>,
+    /// last time the bezel windows were told not to take the focus
+    noact: f64,
+}
+
+/// A finger (or the mouse) held on a bezel control.
+struct Held {
+    window: egui::ViewportId,
+    action: crate::bezel::Action,
+    t0: f64,
+    last: f64,
+    long_done: bool,
+    drag: f32,
+    last_pos: Pos2,
+}
+
+#[derive(Default)]
+struct BezelTouch {
+    sender: Option<crate::dcsbios::Sender>,
+    held: Option<Held>,
+    /// what was sent last (shown in the inspector)
+    last: String,
+}
+
+impl BezelTouch {
+    fn send(&mut self, line: &str) {
+        self.sender.get_or_insert_with(crate::dcsbios::Sender::new).send(line);
+        self.last = line.to_string();
+    }
 }
 
 /// Cockpit panel pictures, one per monitor, rendered in the background (about a second each).
@@ -1015,6 +1063,8 @@ impl App {
             backup_notice: false,
             bind: Default::default(),
             panels: PanelCache::default(),
+            bezel_tex: BezelCache::default(),
+            bezel_touch: Default::default(),
             dialogs,
             tray_pick: None,
             step: 10.0,
@@ -2876,6 +2926,7 @@ impl App {
         // ---- real proportions of the display(s)
         if !s.center {
             self.real_shape_ui(ui, &s, &mut v, &mut changed);
+            self.bezel_ui(ui, &s, &mut v, &mut changed);
         }
 
         if changed {
@@ -3193,6 +3244,22 @@ impl App {
                     None => {
                         p.rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(235));
                     }
+                }
+            }
+        }
+        // bezels around the pictures
+        {
+            let ctx = ui.ctx().clone();
+            let slots: Vec<Slot> = self.layout.slots.iter().filter(|s| s.enabled && self.shown(s)).cloned().collect();
+            for s in slots {
+                let Some(b) = self.slot_bezel(&s) else { continue };
+                let (ox, oy, ow, oh) = crate::bezel::outer_for(b.kind, s.image());
+                let r = Rect::from_min_max(w2s(ox, oy), w2s(ox + ow, oy + oh));
+                match self.bezel_texture(&ctx, &s.names[0], &b, ow as usize) {
+                    Some(t) => {
+                        p.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                    None => dashed_rect(&p, r, Stroke::new(1.0, alpha(SLATE, 160))),
                 }
             }
         }
@@ -4038,6 +4105,217 @@ impl App {
         ready.map(|(_, t)| t)
     }
 
+    // ------------------------------------------------------------ bezels
+
+    /// Bezel set on this frame, by its first display name (not for cockpit views).
+    fn slot_bezel(&self, s: &Slot) -> Option<crate::bezel::BezelCfg> {
+        if s.center || !s.enabled {
+            return None;
+        }
+        s.names.first().and_then(|n| self.cfg.bezels.get(n)).cloned()
+    }
+
+    fn bezels_active(&self) -> bool {
+        (self.cfg.bezels_always || self.env.dcs_running) && !self.env.monitors.is_empty() && self.layout.slots.iter().any(|s| self.slot_bezel(s).is_some())
+    }
+
+    /// Bezel picture for this frame, `width` px wide; rendered in the background, the previous
+    /// one is kept on screen meanwhile.
+    fn bezel_texture(&mut self, ctx: &egui::Context, key: &str, b: &crate::bezel::BezelCfg, width: usize) -> Option<egui::TextureHandle> {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        (width, format!("{:?}", b.kind), (b.wear * 100.0).round() as i32, self.cfg.bezel_night).hash(&mut hs);
+        let k = hs.finish();
+        let bc = &mut self.bezel_tex;
+        let (tx, rx) = bc.tx_rx.get_or_insert_with(std::sync::mpsc::channel);
+        while let Ok((name, kk, w, h, px)) = rx.try_recv() {
+            bc.busy.remove(&name);
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &px);
+            let tex = ctx.load_texture(format!("ddm-bezel-{name}"), img, egui::TextureOptions::LINEAR);
+            bc.done.insert(name, (kk, tex));
+        }
+        let ready = bc.done.get(key).map(|(kk, t)| (*kk, t.clone()));
+        let stale = ready.as_ref().is_none_or(|(kk, _)| *kk != k);
+        if stale && !bc.busy.contains_key(key) && (40..=6000).contains(&width) {
+            bc.busy.insert(key.to_string(), k);
+            let (tx, name, b, night) = (tx.clone(), key.to_string(), b.clone(), self.cfg.bezel_night);
+            let seed = name.bytes().fold(11u32, |a, c| a.wrapping_mul(31).wrapping_add(c as u32));
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                let px = crate::bezel::render_lit(b.kind, width, b.wear, seed, night);
+                let (w, h) = crate::bezel::size(b.kind, width);
+                let _ = tx.send((name, k, w, h, px));
+                ctx2.request_repaint();
+            });
+        }
+        ready.map(|(_, t)| t)
+    }
+
+    /// The bezels on the monitors: four always-on-top strips around each picture (the picture
+    /// itself stays DCS's). With touch on they take presses without taking the focus from DCS.
+    fn bezel_windows(&mut self, ctx: &egui::Context) {
+        if !self.bezels_active() {
+            return;
+        }
+        let ppp = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.1);
+        let now = ctx.input(|i| i.time);
+        if now - self.bezel_tex.noact > 1.0 {
+            self.bezel_tex.noact = now;
+            crate::platform::no_activate("DCS Display Mapper - bezel");
+        }
+        let slots: Vec<Slot> = self.layout.slots.clone();
+        for s in slots {
+            let Some(b) = self.slot_bezel(&s) else { continue };
+            let key = s.names[0].clone();
+            let img = s.image();
+            let (ox, oy, ow, oh) = crate::bezel::outer_for(b.kind, img);
+            let Some(tex) = self.bezel_texture(ctx, &key, &b, ow as usize) else { continue };
+            let (cx, cy) = (img.0 + img.2 / 2.0, img.1 + img.3 / 2.0);
+            let Some(m) = self.env.monitors.iter().find(|m| cx >= m.x as f32 && cx < (m.x + m.w) as f32 && cy >= m.y as f32 && cy < (m.y + m.h) as f32).cloned() else { continue };
+            let l = crate::bezel::layout(b.kind, ow);
+            let (hx, hy, hw, hh) = (ox + l.hole[0], oy + l.hole[1], l.hole[2], l.hole[3]);
+            let strips = [(ox, oy, ow, hy - oy), (ox, hy + hh, ow, oy + oh - hy - hh), (ox, hy, hx - ox, hh), (hx + hw, hy, ox + ow - hx - hw, hh)];
+            let bg = if self.masks_active() && self.cfg.bg_panel { self.panel_texture(ctx, &m).map(|t| t.id()) } else { None };
+            for (k, (x, y, w, h)) in strips.into_iter().enumerate() {
+                // each strip stays on the picture's monitor
+                let (x0, y0) = (x.max(m.x as f32), y.max(m.y as f32));
+                let (x1, y1) = ((x + w).min((m.x + m.w) as f32), (y + h).min((m.y + m.h) as f32));
+                if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+                    continue;
+                }
+                let uv = Rect::from_min_max(pos2((x0 - ox) / ow, (y0 - oy) / oh), pos2((x1 - ox) / ow, (y1 - oy) / oh));
+                let (mx, my, mw, mh) = (m.x as f32, m.y as f32, m.w as f32, m.h as f32);
+                let bg_uv = Rect::from_min_max(pos2((x0 - mx) / mw, (y0 - my) / mh), pos2((x1 - mx) / mw, (y1 - my) / mh));
+                let vid = egui::ViewportId::from_hash_of(("ddm-bezel", &key, k));
+                let vb = egui::ViewportBuilder::default()
+                    .with_title("DCS Display Mapper - bezel")
+                    .with_decorations(false)
+                    .with_resizable(false)
+                    .with_taskbar(false)
+                    .with_active(false)
+                    .with_window_level(egui::WindowLevel::AlwaysOnTop)
+                    .with_mouse_passthrough(!b.touch)
+                    .with_position(pos2(x0 / ppp, y0 / ppp))
+                    .with_inner_size(vec2((x1 - x0) / ppp, (y1 - y0) / ppp));
+                let tex_id = tex.id();
+                let touch = self.bezel_touch.clone();
+                let (kind, left, on) = (b.kind, b.left, b.touch);
+                let origin = (x0 - ox, y0 - oy);
+                ctx.show_viewport_deferred(vid, vb, move |ui, _| {
+                    let r = ui.ctx().content_rect();
+                    let p = ui.painter();
+                    p.rect_filled(r.expand(4.0), CornerRadius::ZERO, Color32::BLACK);
+                    if let Some(t) = bg {
+                        p.image(t, r, bg_uv, Color32::WHITE);
+                    }
+                    p.image(tex_id, r, uv, Color32::WHITE);
+                    if on {
+                        bezel_touch_input(ui.ctx(), vid, &touch, kind, ow, left, origin);
+                    }
+                });
+            }
+        }
+    }
+
+    fn bezel_ui(&mut self, ui: &mut egui::Ui, s: &Slot, v: &mut Slot, changed: &mut bool) {
+        use crate::bezel::{BezelCfg, BezelKind};
+        let Some(key) = s.names.first().cloned() else { return };
+        ui.separator();
+        theme::section(ui, self.t("sec_bezel"));
+        ui.add(egui::Label::new(RichText::new(self.t("bezel_hint")).size(11.5).color(MUTED)).wrap());
+        let cur = self.cfg.bezels.get(&key).cloned();
+        let name = |me: &Self, k: Option<BezelKind>| {
+            me.t(match k {
+                None => "bezel_none",
+                Some(BezelKind::F16Mfd) => "bezel_f16",
+                Some(BezelKind::F18Ddi) => "bezel_f18",
+            })
+        };
+        let mut kind = cur.as_ref().map(|b| b.kind);
+        egui::ComboBox::from_id_salt("bezel_kind").selected_text(name(self, kind)).width(200.0).show_ui(ui, |ui| {
+            for k in [None, Some(BezelKind::F16Mfd), Some(BezelKind::F18Ddi)] {
+                ui.selectable_value(&mut kind, k, name(self, k));
+            }
+        });
+        let mut b = match (kind, cur.clone()) {
+            (None, _) => {
+                if cur.is_some() {
+                    self.cfg.bezels.remove(&key);
+                    self.cfg.save();
+                }
+                return;
+            }
+            (Some(k), Some(mut b)) => {
+                b.kind = k;
+                b
+            }
+            (Some(k), None) => BezelCfg { kind: k, left: !s.names.iter().any(|n| n.to_ascii_uppercase().contains("RIGHT")), wear: 0.6, touch: true },
+        };
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut b.left, true, self.t("bezel_left"));
+            ui.radio_value(&mut b.left, false, self.t("bezel_right"));
+        });
+        ui.horizontal(|ui| {
+            ui.label(self.t("bezel_wear"));
+            ui.add(egui::Slider::new(&mut b.wear, 0.0..=1.0).show_value(false));
+            let w = self.t(if b.wear < 0.2 {
+                "wear_new"
+            } else if b.wear < 0.7 {
+                "wear_used"
+            } else {
+                "wear_worn"
+            });
+            ui.label(RichText::new(w).size(11.5).color(MUTED));
+        });
+        ui.checkbox(&mut b.touch, self.t("bezel_touch")).on_hover_text(self.t("bezel_touch_tip"));
+        if b.touch {
+            let ok = crate::dcsbios::installed(&self.saved());
+            ui.add(egui::Label::new(RichText::new(self.t(if ok { "dcsbios_ok" } else { "dcsbios_missing" })).size(11.5).color(if ok { ACCENT } else { AMBER })).wrap());
+            if b.kind == BezelKind::F18Ddi {
+                ui.add(egui::Label::new(RichText::new(self.t("bezel_ddi_note")).size(11.0).color(DIM)).wrap());
+            }
+            let last = self.bezel_touch.lock().map(|t| t.last.clone()).unwrap_or_default();
+            if !last.is_empty() {
+                ui.label(RichText::new(self.tf("bezel_last", &[&last])).monospace().size(11.0).color(DIM));
+            }
+        }
+        // the bezel on its monitor
+        let img = v.image();
+        let (ox, oy, ow, oh) = crate::bezel::outer_for(b.kind, img);
+        let (cx, cy) = (img.0 + img.2 / 2.0, img.1 + img.3 / 2.0);
+        if let Some(m) = self.env.monitors.iter().find(|m| cx >= m.x as f32 && cx < (m.x + m.w) as f32 && cy >= m.y as f32 && cy < (m.y + m.h) as f32).cloned() {
+            let fits = ox >= m.x as f32 - 0.5 && oy >= m.y as f32 - 0.5 && ox + ow <= (m.x + m.w) as f32 + 0.5 && oy + oh <= (m.y + m.h) as f32 + 0.5;
+            if !fits {
+                ui.add(egui::Label::new(RichText::new(self.t("bezel_overflow")).size(11.5).color(AMBER)).wrap());
+            }
+            if ui.button(self.t("bezel_fit")).on_hover_text(self.t("bezel_fit_tip")).clicked() {
+                let (px, py, pw, ph) = crate::bezel::fit_picture(b.kind, img, (m.x as f32, m.y as f32, m.w as f32, m.h as f32));
+                let [ml, mt, mr, mb] = v.margin;
+                v.x = px - ml;
+                v.y = py - mt;
+                v.w = pw + ml + mr;
+                v.h = ph + mt + mb;
+                v.lock = true;
+                v.aspect = 1.0;
+                *changed = true;
+            }
+        }
+        // for every bezel
+        let mut night = self.cfg.bezel_night;
+        let mut always = self.cfg.bezels_always;
+        ui.checkbox(&mut night, self.t("bezel_night"));
+        ui.checkbox(&mut always, self.t("bezel_always")).on_hover_text(self.t("bezel_always_tip"));
+        if night != self.cfg.bezel_night || always != self.cfg.bezels_always {
+            self.cfg.bezel_night = night;
+            self.cfg.bezels_always = always;
+            self.cfg.save();
+        }
+        if Some(&b) != cur.as_ref() {
+            self.cfg.bezels.insert(key, b);
+            self.cfg.save();
+        }
+    }
+
     pub fn masks_active(&self) -> bool {
         self.cfg.masks_on && (self.cfg.masks_always || self.env.dcs_running) && !self.env.monitors.is_empty()
     }
@@ -4322,6 +4600,7 @@ impl App {
             self.modals(&ctx);
             self.toasts(&ctx);
             self.mask_windows(&ctx);
+            self.bezel_windows(&ctx);
             return;
         }
         if self.mode == Mode::Bindings {
@@ -4332,6 +4611,7 @@ impl App {
             self.modals(&ctx);
             self.toasts(&ctx);
             self.mask_windows(&ctx);
+            self.bezel_windows(&ctx);
             return;
         }
         if self.backup_notice && std::env::var_os("DDM_SKIP_VISIBLE").is_some() {
@@ -4363,6 +4643,7 @@ impl App {
         self.visible_wizard(&ctx);
         self.toasts(&ctx);
         self.mask_windows(&ctx);
+        self.bezel_windows(&ctx);
     }
 }
 
@@ -4373,6 +4654,67 @@ impl eframe::App for App {
 }
 
 /// Button with a drawn triangle (0 up, 1 right, 2 down, 3 left) — fonts lack arrow glyphs.
+/// Presses on a bezel window: what lands, is held (repeats, long hold, drag) and lifts.
+fn bezel_touch_input(ctx: &egui::Context, vid: egui::ViewportId, touch: &std::sync::Mutex<BezelTouch>, kind: crate::bezel::BezelKind, width: f32, left: bool, origin: (f32, f32)) {
+    let (pressed, down, pos, now, ppp) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos(), i.time, i.pixels_per_point));
+    let Ok(mut t) = touch.lock() else { return };
+    if pressed {
+        if let Some(p) = pos {
+            let (bx, by) = (origin.0 + p.x * ppp, origin.1 + p.y * ppp);
+            if let Some((_, a)) = crate::bezel::touch_action(kind, width, left, bx, by) {
+                for l in &a.press {
+                    t.send(l);
+                }
+                if let Some(r) = &a.repeat {
+                    t.send(r);
+                }
+                t.held = Some(Held { window: vid, action: a, t0: now, last: now, long_done: false, drag: 0.0, last_pos: p });
+            }
+        }
+    }
+    if !t.held.as_ref().is_some_and(|h| h.window == vid) {
+        return;
+    }
+    if down {
+        let mut out = vec![];
+        if let Some(h) = t.held.as_mut() {
+            if let Some(r) = &h.action.repeat {
+                if now - h.t0 > 0.35 && now - h.last >= 0.1 {
+                    h.last = now;
+                    out.push(r.clone());
+                }
+            }
+            if let (Some(l), false) = (&h.action.long, h.long_done) {
+                if now - h.t0 >= 2.0 {
+                    h.long_done = true;
+                    out.push(l.clone());
+                }
+            }
+            if let (Some(name), Some(p)) = (&h.action.drag, pos) {
+                // right or up turns clockwise
+                h.drag += ((p.x - h.last_pos.x) - (p.y - h.last_pos.y)) * ppp;
+                h.last_pos = p;
+                while h.drag >= 10.0 {
+                    h.drag -= 10.0;
+                    out.push(format!("{name} +3200"));
+                }
+                while h.drag <= -10.0 {
+                    h.drag += 10.0;
+                    out.push(format!("{name} -3200"));
+                }
+            }
+        }
+        for l in out {
+            t.send(&l);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(40));
+    } else if let Some(h) = t.held.take() {
+        for l in &h.action.release {
+            t.send(l);
+        }
+    }
+}
+
 fn arrow_button(ui: &mut egui::Ui, dir: u8) -> egui::Response {
     let r = ui.add_sized([30.0, 26.0], egui::Button::new(""));
     let c = r.rect.center();

@@ -1,8 +1,10 @@
 pub mod advanced;
 pub mod app;
 pub mod aspects;
+pub mod bezel;
 pub mod bindings;
 pub mod dcs;
+pub mod dcsbios;
 pub mod i18n;
 pub mod model;
 pub mod panel;

@@ -106,6 +106,8 @@ mod imp {
         }
         let _ = std::process::Command::new("xdg-open").arg(p).spawn();
     }
+    /// Windows only: windows of this process with that title stop taking the focus when clicked.
+    pub fn no_activate(_title: &str) {}
 }
 
 #[cfg(windows)]
@@ -245,6 +247,36 @@ mod imp {
     pub fn open_path(p: &std::path::Path) {
         let (op, file) = (wide("open"), wide(&p.display().to_string()));
         unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    }
+
+    /// Windows of this process with that title stop taking the focus when clicked or touched
+    /// (WS_EX_NOACTIVATE, like an on-screen keyboard): DCS keeps the keyboard and the joystick.
+    pub fn no_activate(title: &str) {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE};
+        struct Want {
+            title: Vec<u16>,
+            pid: u32,
+        }
+        unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+            let w = unsafe { &*(lp as *const Want) };
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, &mut pid) };
+            if pid == w.pid {
+                let mut buf = [0u16; 128];
+                let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) };
+                if n > 0 && buf[..n as usize] == w.title[..] {
+                    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) };
+                    let want = ex | WS_EX_NOACTIVATE as isize;
+                    if want != ex {
+                        unsafe { SetWindowLongPtrW(h, GWL_EXSTYLE, want) };
+                    }
+                }
+            }
+            TRUE
+        }
+        let w = Want { title: title.encode_utf16().collect(), pid: std::process::id() };
+        unsafe { EnumWindows(Some(each), &w as *const Want as LPARAM) };
     }
 }
 
