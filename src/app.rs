@@ -1597,6 +1597,34 @@ impl App {
                 ui.label(RichText::new(self.t("views_bezel")).size(11.5)).on_hover_text(self.t("views_bezel_tip"));
                 ui.add(egui::DragValue::new(&mut v.bezel).range(0.0..=400.0).speed(1.0).suffix(" px"));
             });
+            // which monitor holds the centre view, and how far the side views turn
+            let mut mons: Vec<Monitor> = model::view_monitors(&self.layout, &self.env.monitors).into_iter().cloned().collect();
+            mons.sort_by_key(|m| (m.x, m.y));
+            if mons.len() >= 2 {
+                let cur = self.layout.slots.iter().find(|s| s.enabled && s.center && s.view_dx == 0.0).and_then(|c| mons.iter().find(|m| (m.x as f32) <= c.x + 1.0 && c.x < (m.x + m.w) as f32)).map(|m| m.name.clone());
+                let label = |m: &Monitor| format!("{} ({}×{})", m.name.trim_start_matches(r"\\.\"), m.w, m.h);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(self.t("views_center")).size(11.5)).on_hover_text(self.t("views_center_tip"));
+                    let shown = cur.as_ref().and_then(|c| mons.iter().find(|m| &m.name == c)).map(label).unwrap_or_default();
+                    egui::ComboBox::from_id_salt("views_center").selected_text(shown).show_ui(ui, |ui| {
+                        for m in &mons {
+                            if ui.selectable_label(cur.as_deref() == Some(m.name.as_str()), label(m)).clicked() {
+                                v.center = Some(m.name.clone());
+                            }
+                        }
+                    });
+                });
+                let has_left = self.layout.slots.iter().any(|s| s.enabled && s.center && s.view_dx < 0.0) || v.center.is_some();
+                for (key, val, show) in [("views_angle_left", &mut v.angle_left, has_left), ("views_angle_right", &mut v.angle_right, true)] {
+                    if !show {
+                        continue;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(self.t(key)).size(11.5)).on_hover_text(self.t("views_angle_tip"));
+                        ui.add(egui::DragValue::new(val).range(0.2..=1.5).speed(0.01).fixed_decimals(2));
+                    });
+                }
+            }
         }
         if v != self.layout.views {
             let attrs = self.cfg.mon_attrs.clone();
@@ -1873,6 +1901,18 @@ impl App {
                 v.key = kb.clone();
             }
         }
+        // monitor roles and the chosen centre screen follow a renumbered monitor (all at once, so
+        // two monitors that swapped numbers keep their roles)
+        let renamed = |n: &str| d.changed.iter().find(|(a, _)| a.name.eq_ignore_ascii_case(n)).map(|(_, b)| b.name.clone());
+        let attrs: Vec<model::MonAttrEntry> = self.cfg.mon_attrs.iter().map(|e| model::MonAttrEntry { name: renamed(&e.name).unwrap_or_else(|| e.name.clone()), attr: e.attr }).collect();
+        self.cfg.mon_attrs = attrs;
+        if let Some(c) = self.layout.views.center.clone().and_then(|c| renamed(&c)) {
+            self.layout.views.center = Some(c);
+        }
+        // the monitors as they are now become the reference
+        if let Some(a) = self.cfg.applied.as_mut() {
+            a.monitors = self.env.monitors.clone();
+        }
         self.cfg.save();
         if !self.cfg.auto_fix_monitors || !untouched {
             let t = self.tf("mon_moved_check", &[&n.to_string()]);
@@ -1917,6 +1957,13 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(l).color(TEXT).strong()).wrap());
             }
             ui.label(RichText::new(tail).size(12.0).color(MUTED));
+            if ui.button(self.t("mon_use_current")).on_hover_text(self.t("mon_use_current_tip")).clicked() {
+                if let Some(a) = self.cfg.applied.as_mut() {
+                    a.monitors = self.env.monitors.clone();
+                }
+                self.cfg.save();
+                self.mon_missing.clear();
+            }
         });
     }
 

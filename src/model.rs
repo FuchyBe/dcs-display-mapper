@@ -66,7 +66,7 @@ pub struct Layout {
 }
 
 /// How the cockpit view covers several monitors.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Views {
     /// one wide picture over all of them (else one view per monitor, each turned to its side)
     #[serde(default)]
@@ -74,6 +74,25 @@ pub struct Views {
     /// width of the frame between two screens, in pixels of the screen (bezel compensation)
     #[serde(default)]
     pub bezel: f32,
+    /// monitor holding the centre view (none: the middle one)
+    #[serde(default)]
+    pub center: Option<String>,
+    /// turn of the views on the left / right, in screen widths per screen (1 = DCS's own 3-screen
+    /// setup, right for side screens at a steep angle; less for side screens closer to flat)
+    #[serde(default = "one")]
+    pub angle_left: f32,
+    #[serde(default = "one")]
+    pub angle_right: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for Views {
+    fn default() -> Self {
+        Views { stretched: false, bezel: 0.0, center: None, angle_left: 1.0, angle_right: 1.0 }
+    }
 }
 
 impl Default for Layout {
@@ -547,14 +566,28 @@ pub fn build_views(mons: &[&Monitor], prim: Option<&Monitor>, v: &Views, id: &mu
         let r = MRect { x: x0 as f32, y: y0 as f32, w: (x1 - x0) as f32, h: (y1 - y0).max(1) as f32 };
         return vec![make("Center".into(), r, 0.0)];
     }
-    let ci = mons.iter().position(|m| Some(*m) == prim).unwrap_or(mons.len() / 2);
+    // the centre view goes on the monitor chosen for it, else the middle one (with an even count,
+    // the primary if it is one of the two in the middle, else the left one of them)
+    let n = mons.len();
+    let ci = v
+        .center
+        .as_ref()
+        .and_then(|c| mons.iter().position(|m| m.name.eq_ignore_ascii_case(c)))
+        .unwrap_or_else(|| {
+            if n % 2 == 1 {
+                n / 2
+            } else {
+                mons.iter().position(|m| Some(*m) == prim).filter(|&i| i == n / 2 || i + 1 == n / 2).unwrap_or(n / 2 - 1)
+            }
+        });
     let cw = mons[ci].w as f32;
     let step = 1.0 + v.bezel.max(0.0) / cw.max(1.0);
     mons.iter()
         .enumerate()
         .map(|(i, m)| {
             let off = i as i32 - ci as i32;
-            make(crate::dcs::view_name(off), (*m).into(), off as f32 * step)
+            let k = if off < 0 { v.angle_left } else { v.angle_right };
+            make(crate::dcs::view_name(off), (*m).into(), off as f32 * step * k)
         })
         .collect()
 }
@@ -795,6 +828,32 @@ pub fn compare_monitors(reference: &[Monitor], now: &[Monitor]) -> MonitorDiff {
         if same.len() == 1 && others == 0 {
             used[same[0]] = true;
             pair[i] = Some(same[0]);
+        }
+    }
+    // several monitors of the same size (identical screens Windows renumbered): same place first,
+    // then left-to-right order when as many are left on both sides
+    for i in 0..reference.len() {
+        if pair[i].is_some() {
+            continue;
+        }
+        let r = &reference[i];
+        if let Some(j) = (0..now.len()).find(|&j| !used[j] && now[j].w == r.w && now[j].h == r.h && now[j].x == r.x && now[j].y == r.y) {
+            used[j] = true;
+            pair[i] = Some(j);
+        }
+    }
+    let mut sizes: Vec<(i32, i32)> = reference.iter().enumerate().filter(|(i, _)| pair[*i].is_none()).map(|(_, r)| (r.w, r.h)).collect();
+    sizes.dedup();
+    for (w, h) in sizes {
+        let mut refs: Vec<usize> = (0..reference.len()).filter(|&i| pair[i].is_none() && reference[i].w == w && reference[i].h == h).collect();
+        let mut nows: Vec<usize> = (0..now.len()).filter(|&j| !used[j] && now[j].w == w && now[j].h == h).collect();
+        if refs.len() == nows.len() && !refs.is_empty() {
+            refs.sort_by_key(|&i| (reference[i].x, reference[i].y));
+            nows.sort_by_key(|&j| (now[j].x, now[j].y));
+            for (i, j) in refs.into_iter().zip(nows) {
+                used[j] = true;
+                pair[i] = Some(j);
+            }
         }
     }
     let mut d = MonitorDiff::default();
@@ -1094,6 +1153,44 @@ mod tests {
     }
 
     #[test]
+    fn identical_monitors_renumbered_are_not_missing() {
+        let m = |n: &str, x: i32| Monitor { name: n.into(), x, y: 0, w: 3840, h: 2160, primary: x == 0 };
+        let before = vec![m("\\\\.\\DISPLAY1", 0), m("\\\\.\\DISPLAY2", 3840), m("\\\\.\\DISPLAY3", 7680)];
+        let after = vec![m("\\\\.\\DISPLAY4", 0), m("\\\\.\\DISPLAY5", 3840), m("\\\\.\\DISPLAY6", 7680)];
+        let d = compare_monitors(&before, &after);
+        assert!(d.missing.is_empty(), "{d:?}");
+        assert_eq!(d.changed.len(), 3);
+        assert_eq!(d.changed[1].1.name, after[1].name);
+        // one really unplugged: still reported
+        let d = compare_monitors(&before, &after[..2]);
+        assert_eq!(d.missing.len(), 1);
+    }
+
+    #[test]
+    fn centre_view_on_the_middle_monitor_with_side_angles() {
+        let m = |n: &str, x: i32, p: bool| Monitor { name: n.into(), x, y: 0, w: 3840, h: 2160, primary: p };
+        // primary on the left: the centre view still goes on the middle monitor
+        let mons = vec![m("A", 0, true), m("B", 3840, false), m("C", 7680, false)];
+        let refs: Vec<&Monitor> = mons.iter().collect();
+        let mut v = Views::default();
+        let mut id = 1;
+        let views = build_views(&refs, Some(&mons[0]), &v, &mut id);
+        let get = |vs: &[Slot], n: &str| vs.iter().find(|s| s.names[0] == n).cloned().unwrap();
+        assert_eq!(get(&views, "Center").x, 3840.0);
+        assert_eq!(get(&views, "Left").view_dx, -1.0);
+        assert_eq!(get(&views, "Right").view_dx, 1.0);
+        v.angle_left = 0.6;
+        v.angle_right = 0.7;
+        let views = build_views(&refs, Some(&mons[0]), &v, &mut id);
+        assert!((get(&views, "Left").view_dx + 0.6).abs() < 1e-6 && (get(&views, "Right").view_dx - 0.7).abs() < 1e-6);
+        // chosen centre
+        v.center = Some("A".into());
+        let views = build_views(&refs, Some(&mons[0]), &v, &mut id);
+        assert_eq!(get(&views, "Center").x, 0.0);
+        assert!(views.iter().any(|s| s.names[0] == "Right2"));
+    }
+
+    #[test]
     fn cockpit_view_on_three_monitors() {
         let m = |n: &str, x: i32, w: i32, primary: bool| Monitor { name: n.into(), x, y: 0, w, h: 1440, primary };
         let mons = vec![m("L", -2560, 2560, false), m("C", 0, 2560, true), m("R", 2560, 2560, false), Monitor { name: "MFD".into(), x: 0, y: 1440, w: 800, h: 800, primary: false }];
@@ -1155,9 +1252,15 @@ mod tests {
         assert_eq!(follow_monitors(&mut l, &d.changed), 1);
         assert_eq!(l.slots[0].rect(), (3840.0, 800.0, 800.0, 800.0));
         assert_eq!(l.slots[1].rect(), (3840.0, 0.0, 800.0, 800.0));
-        // two monitors of the same size both renamed: not guessed
+        // two monitors of the same size both renamed, still in their places: matched by place
         let now = vec![m("DISPLAY1", 0, 0, 3840, 2160), m("DISPLAY8", 3840, 0, 800, 800), m("DISPLAY9", -800, 0, 800, 800)];
-        assert_eq!(compare_monitors(&reference, &now).missing.len(), 2);
+        let d = compare_monitors(&reference, &now);
+        assert!(d.missing.is_empty() && d.changed.len() == 2);
+        // both renamed and moved elsewhere: left-to-right order
+        let now = vec![m("DISPLAY1", 0, 0, 3840, 2160), m("DISPLAY8", 3840, 800, 800, 800), m("DISPLAY9", -800, 800, 800, 800)];
+        let d = compare_monitors(&reference, &now);
+        assert!(d.missing.is_empty());
+        assert!(d.changed.iter().any(|(a, b)| a.name == "DISPLAY5" && b.name == "DISPLAY9"));
         assert_eq!(compare_monitors(&reference, &reference), MonitorDiff::default());
     }
 

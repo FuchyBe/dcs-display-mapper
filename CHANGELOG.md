@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 — 2026-12-25
+
+- **Cockpit view on several monitors, side views calibrated**: the centre view now goes on the middle monitor by default (it went on the primary one, so with the primary on the left, the middle and right screens were turned one and two screen widths too far). New "Centre screen" choice, and separate "Left angle" and "Right angle" settings: how far each side view turns (1 = DCS's 3-screen setup, for side screens at a steep angle; 0.5–0.8 for screens angled 30–45°).
+- **Identical monitors renumbered by Windows are recognised**: three identical screens that came back as DISPLAY4–6 instead of DISPLAY1–3 were all reported as unplugged, which blocked "Apply in DCS". DDM now matches them by place, then in left-to-right order, and their roles (cockpit view, left/right MFD) follow them.
+- **"Use the monitors plugged in now"** in the unplugged-monitor banner: after a real change of monitors, DDM takes today's setup as its reference and "Apply in DCS" works again.
+
 ## 0.9.0 — 2026-12-12
 
 - **Photorealistic MFD bezels**: in the inspector, new "Bezel (MFD frame)" section for each exported display. F-16 MFD (square OSBs with their thin outline, GAIN/SYM/BRT/CON rockers) or F/A-18 DDI (cut top corners with the DAY/NGT and SYM rockers, OFF/BRT knob, GAIN and CONT rockers), left or right display, wear from new to very worn. The wear follows real use: the most-pressed buttons (F-16 format OSBs, DDI MENU) have polished, darkened faces and faded legends, the paint is rubbed where fingers rest. Optional night lighting: legends and outlines glow green. "Fit the picture and its bezel on the monitor" makes the picture as large as possible with its bezel (two bezels side by side on a 2560×720 Corsair Xeneon Edge). Bezels show while DCS runs (or always, as an option) and in the preview.
