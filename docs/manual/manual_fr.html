@@ -25,7 +25,7 @@ th, td { border:1px solid #d3dbe1; padding: 3pt 6pt; text-align:left; vertical-a
 .legend span.dot { display:inline-block; width:10pt; height:10pt; border-radius:2px; margin-right:4pt; vertical-align:-1pt; }
 .toc li { margin: 1pt 0; }
 .badge { display:inline-block; background:#ffb020; color:#111; font-weight:700; border-radius:50%; width:13pt; height:13pt; text-align:center; font-size:8.5pt; line-height:13pt; }
-</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">Manuel d'utilisation — placer les écrans exportés de DCS World sur tes moniteurs, et sauvegarder tes assignations HOTAS</div><div class="ver">Version 0.9.1 · Windows · programme portable (un seul fichier .exe)</div></section>
+</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">Manuel d'utilisation — placer les écrans exportés de DCS World sur tes moniteurs, et sauvegarder tes assignations HOTAS</div><div class="ver">Version 0.9.2 · Windows · programme portable (un seul fichier .exe)</div></section>
 <section><h1>Sommaire</h1><ol class="toc">
 <li>À quoi sert l'application</li><li>Avant de commencer</li><li>Démarrage rapide en 3 étapes</li><li>Surface visible et rôle de chaque écran</li><li>La fenêtre en détail</li><li>Souris et clavier</li><li>Fond derrière DCS : noir ou panneau de cockpit</li><li>Plusieurs avions sur les mêmes écrans</li><li>Appliquer dans DCS : ce qui est écrit</li><li>Contrôles automatiques et diagnostic</li><li>Sauvegardes et restauration</li><li>Exporter, importer, reprendre un fichier DCS</li><li>Dossiers DCS</li><li>Assignations HOTAS (onglet Assignations)</li><li>Dépannage et questions fréquentes</li><li>Soutien et support</li><li>Aide-mémoire</li></ol>
 <h2>À quoi sert l'application</h2>
@@ -289,6 +289,7 @@ UIMainView = Viewports.Center</pre></li>
 <p>Pour l'instant, l'onglet <b>Exports avancés</b> fait l'<b>étape 1 : une analyse seule</b>. Elle ne modifie rien.</p>
 <ul><li><b>Analyser mon installation DCS</b> lit, pour chaque avion installé, les écrans du cockpit déclarés dans ses fichiers et indique pour chacun : <b>déjà exporté</b> (avec son nom), <b>exportable après modification</b>, <b>HUD : déconseillé</b>, <b>script compilé : impossible</b> ou <b>déjà modifié</b> (par Helios, DCS-ExportScripts…). Les avions dont les fichiers sont chiffrés sont signalés.</li>
 <li><b>Enregistrer le rapport</b> écrit un fichier texte dans <code>%APPDATA%\DCS-Display-Mapper\advanced-exports</code> et ouvre le dossier ; ton nom d'utilisateur Windows y est masqué. <b>Copier le rapport</b> le met dans le presse-papiers.</li>
+<li><b>Seulement ce que DCS dessine en vue HUD seul (Alt+F1)</b> : ne montre que les écrans que DCS affiche aussi dans la vue avant sans cockpit (Alt gauche + F1), qu'ils soient déjà exportés ou non. Ils portent la mention <b>vue HUD seul (Alt+F1)</b>, aussi dans le rapport. Ceux marqués « exportable après modification » n'appellent pas encore <code>try_find_assigned_viewport</code> : ils pourront être exportés avec l'étape 2.</li>
 <li>Envoie ce rapport sur le Discord : il sert à construire la modification sur de vraies installations.</li></ul>
 <h2>Mises à jour</h2>
 <p>Par défaut, DDM n'utilise jamais le réseau. <b>Aide › Rechercher des mises à jour</b> ouvre la page des versions sur GitHub dans ton navigateur.</p>

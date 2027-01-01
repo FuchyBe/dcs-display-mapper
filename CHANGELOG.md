@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2 — 2027-01-01
+
+- **Advanced exports: displays of the HUD-only view (Alt+F1)**: the scan now finds the cockpit indicators DCS also draws in the forward view without the cockpit (their script lists `render_purpose.HUD_ONLY_VIEW`), exported already or not, including those with no screen geometry of their own and those that do not call `try_find_assigned_viewport`. They are marked "HUD-only view (Alt+F1)" in the list and in the report, and a new filter shows only them.
+
 ## 0.9.1 — 2026-12-25
 
 - **Cockpit view on several monitors, side views calibrated**: the centre view now goes on the middle monitor by default (it went on the primary one, so with the primary on the left, the middle and right screens were turned one and two screen widths too far). New "Centre screen" choice, and separate "Left angle" and "Right angle" settings: how far each side view turns (1 = DCS's 3-screen setup, for side screens at a steep angle; 0.5–0.8 for screens angled 30–45°).

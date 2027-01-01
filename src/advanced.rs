@@ -31,6 +31,8 @@ pub struct Indicator {
     pub rel: String,
     pub status: Status,
     pub hud: bool,
+    /// drawn in DCS's HUD-only view (Alt+F1): its script lists render_purpose.HUD_ONLY_VIEW
+    pub hud_view: bool,
     /// the script mentions Helios, DCS-ExportScripts or DDM: already changed by a tool
     pub patched_by: Option<String>,
     /// width/height from update_screenspace_diplacement, when written as a number
@@ -60,6 +62,11 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// indicators drawn in the HUD-only view (Alt+F1)
+    pub fn hud_view(&self) -> usize {
+        self.modules.iter().flat_map(|m| &m.indicators).filter(|i| i.hud_view).count()
+    }
+
     pub fn candidates(&self) -> usize {
         self.modules.iter().flat_map(|m| &m.indicators).filter(|i| i.status == Status::Candidate && !i.hud).count()
     }
@@ -205,12 +212,21 @@ fn decls_rel(text: &str) -> Vec<String> {
     parse_device_init(text).0.into_iter().map(|d| d.1).collect()
 }
 
-fn check_script(path: &Path, scripts: &Path, rel: &str) -> (Status, Option<String>, Option<f32>) {
+struct Checked {
+    status: Status,
+    patched_by: Option<String>,
+    aspect: Option<f32>,
+    hud_view: bool,
+}
+
+fn check_script(path: &Path, scripts: &Path, rel: &str) -> Checked {
+    let bare = |status| Checked { status, patched_by: None, aspect: None, hud_view: false };
     let text = match script_with_includes(path, scripts) {
-        None => return (Status::Missing, None, None),
-        Some(Err(())) => return (Status::Compiled, None, None),
+        None => return bare(Status::Missing),
+        Some(Err(())) => return bare(Status::Compiled),
         Some(Ok(t)) => t,
     };
+    let hud_view = dcs::strip_lua_comments(&text).contains("render_purpose.HUD_ONLY_VIEW");
     let raw = String::from_utf8_lossy(&fs::read(path).unwrap_or_default()).into_owned();
     let patched = ["DDM-ADVANCED", "Helios", "DCS-ExportScript", "ExportScript", "Capt Zeen"].iter().find(|k| raw.contains(*k)).map(|k| k.to_string());
     let shape = text.split("update_screenspace_diplacement").nth(1).and_then(|rest| rest.trim_start().strip_prefix('(')).and_then(|rest| crate::aspects::from_script_call(rest.split(')').next().unwrap_or("")));
@@ -220,7 +236,7 @@ fn check_script(path: &Path, scripts: &Path, rel: &str) -> (Status, Option<Strin
         let sib = folder_calls(scripts, rel);
         if sib.is_empty() { Status::Candidate } else { Status::Exported(sib) }
     };
-    (st, patched, shape)
+    Checked { status: st, patched_by: patched, aspect: shape, hud_view }
 }
 
 pub fn scan_module(dir: &Path, base: &dcs::Module) -> ModuleScan {
@@ -244,27 +260,28 @@ pub fn scan_module(dir: &Path, base: &dcs::Module) -> ModuleScan {
         .map(|l| l.chars().take(160).collect())
         .collect();
     for (class, rel, geometry) in decls {
-        if !geometry || not_a_display(&class, &rel) {
+        if not_a_display(&class, &rel) {
             continue;
         }
         let rel_clean = rel.trim_start_matches(['/', '\\']).to_string();
-        let (status, patched_by, aspect) = check_script(&scripts.join(&rel_clean), &scripts, &rel_clean);
-        let (status, patched_by, aspect) = if status == Status::Missing {
-            match find_under(dir, &rel_clean) {
-                Some(found) => {
-                    let base = found.to_string_lossy();
-                    let root = PathBuf::from(&base[..base.len() - rel_clean.len()]);
-                    check_script(&found, &root, &rel_clean)
-                }
-                None => (status, patched_by, aspect),
+        let mut c = check_script(&scripts.join(&rel_clean), &scripts, &rel_clean);
+        if c.status == Status::Missing {
+            if let Some(found) = find_under(dir, &rel_clean) {
+                let base = found.to_string_lossy();
+                let root = PathBuf::from(&base[..base.len() - rel_clean.len()]);
+                c = check_script(&found, &root, &rel_clean);
             }
-        } else {
-            (status, patched_by, aspect)
-        };
+        }
+        // without a screen geometry an indicator has no picture of its own, unless DCS draws it
+        // in the HUD-only view
+        if !geometry && !c.hud_view {
+            continue;
+        }
+        let Checked { status, patched_by, aspect, hud_view } = c;
         let short = short_name(&rel_clean);
         let hud = short.contains("HUD") || class.to_ascii_uppercase().contains("HUD");
         if !m.indicators.iter().any(|i| i.rel == rel_clean) {
-            m.indicators.push(Indicator { short, class, rel: rel_clean, status, hud, patched_by, aspect });
+            m.indicators.push(Indicator { short, class, rel: rel_clean, status, hud, hud_view, patched_by, aspect });
         }
     }
     m
@@ -312,7 +329,7 @@ pub fn report(scan: &Scan, stamp: &str) -> String {
     let _ = writeln!(r, "Date: {stamp}");
     let _ = writeln!(r, "DCS version: {}", scan.dcs_version);
     let _ = writeln!(r, "Install: {}", anon(&scan.install));
-    let _ = writeln!(r, "Aircraft scanned: {}   Candidate displays (not HUD): {}", scan.modules.len(), scan.candidates());
+    let _ = writeln!(r, "Aircraft scanned: {}   Candidate displays (not HUD): {}   Drawn in the HUD-only view (Alt+F1): {}", scan.modules.len(), scan.candidates(), scan.hud_view());
     let _ = writeln!(r);
     for m in &scan.modules {
         let _ = writeln!(r, "== {} [{}] ({})", m.name, m.id, m.source);
@@ -338,6 +355,9 @@ pub fn report(scan: &Scan, stamp: &str) -> String {
             let mut flags = vec![];
             if i.hud {
                 flags.push("HUD".to_string());
+            }
+            if i.hud_view {
+                flags.push("HUD-only view (Alt+F1)".to_string());
             }
             if let Some(p) = &i.patched_by {
                 flags.push(format!("changed by {p}"));
@@ -381,6 +401,7 @@ indicators[#indicators + 1] = {"ccMFCD", -- class
 indicators[#indicators + 1] = {"ccABRIS", LockOn_Options.script_path.."ABRIS/ABRIS_init.lua", devices.ABRIS, {{"ABRIS-CENTER"}}}
 indicators[#indicators + 1] = {"CH47::ccCDU", prerequisite1_cpt_script_path .. "CDU/indicator/CDU_init_left.lua",  devices.CDU_LEFT,  CDU_geometry_left}
 indicators[#indicators + 1] = {"AH64::ccEUFD", LockOn_Options.script_path.."Displays/EUFD/EUFD_plt_init.lua", devices.EUFD, {{"EUFD"}}}
+indicators[#indicators + 1] = {"ccGunsight", LockOn_Options.script_path.."Gunsight/Sight_init.lua", devices.SIGHT}
 indicators[#indicators + 1] = {"AH64::ccTADS_CAM", LockOn_Options.script_path.."Cameras/TADS/TADS_CAM_init.lua", devices.TADS, {{"X"}}}
 "#;
 
@@ -388,7 +409,7 @@ indicators[#indicators + 1] = {"AH64::ccTADS_CAM", LockOn_Options.script_path.."
     fn device_init_and_scripts() {
         let (decls, indirect) = parse_device_init(DEVICE_INIT);
         let rels: Vec<&str> = decls.iter().map(|d| d.1.as_str()).collect();
-        assert_eq!(rels, vec!["DBG/DBG_init.lua", "HUD/HUD_init.lua", "SHKVAL/SHKVAL_init.lua", "EKRAN/Indicator/EKRAN_init.lua", "ControlsIndicator/ControlsIndicator.lua", "MFCD/indicator/MFCD_left_init.lua", "ABRIS/ABRIS_init.lua", "CDU/indicator/CDU_init_left.lua", "Displays/EUFD/EUFD_plt_init.lua", "Cameras/TADS/TADS_CAM_init.lua"]);
+        assert_eq!(rels, vec!["DBG/DBG_init.lua", "HUD/HUD_init.lua", "SHKVAL/SHKVAL_init.lua", "EKRAN/Indicator/EKRAN_init.lua", "ControlsIndicator/ControlsIndicator.lua", "MFCD/indicator/MFCD_left_init.lua", "ABRIS/ABRIS_init.lua", "CDU/indicator/CDU_init_left.lua", "Displays/EUFD/EUFD_plt_init.lua", "Gunsight/Sight_init.lua", "Cameras/TADS/TADS_CAM_init.lua"]);
         assert!(decls[7].2, "geometry given as a variable");
         assert!(decls[5].2, "multi-line declaration keeps its geometry");
         assert!(!decls[4].2, "no geometry");
@@ -409,7 +430,9 @@ indicators[#indicators + 1] = {"AH64::ccTADS_CAM", LockOn_Options.script_path.."
             ("device_init.lua", DEVICE_INIT.as_bytes().to_vec()),
             ("SHKVAL/SHKVAL_init.lua", b"update_screenspace_diplacement(115/78,true)\ntry_find_assigned_viewport(\"Shkval\")\n".to_vec()),
             ("EKRAN/Indicator/EKRAN_init.lua", b"dofile(LockOn_Options.common_script_path..\"devices_defs.lua\")\n".to_vec()),
-            ("HUD/HUD_init.lua", b"-- exported by Helios\ntry_find_assigned_viewport(\"KA50_HUD\")\n".to_vec()),
+            ("HUD/HUD_init.lua", b"-- exported by Helios\ntry_find_assigned_viewport(\"KA50_HUD\")\npurposes = {render_purpose.GENERAL, render_purpose.HUD_ONLY_VIEW}\n".to_vec()),
+            ("ControlsIndicator/ControlsIndicator.lua", b"-- purposes = {render_purpose.HUD_ONLY_VIEW}\nlocal a = 1\n".to_vec()),
+            ("Gunsight/Sight_init.lua", b"purposes = {render_purpose.HUD_ONLY_VIEW}\n".to_vec()),
             ("MFCD/indicator/MFCD_left_init.lua", b"dofile(LockOn_Options.script_path..\"MFCD/indicator/MFCD_common.lua\")\n".to_vec()),
             ("MFCD/indicator/MFCD_common.lua", b"dofile(LockOn_Options.script_path..\"MFCD/indicator/MFCD_viewport.lua\")\n".to_vec()),
             ("MFCD/indicator/MFCD_viewport.lua", b"try_find_assigned_viewport(\"LEFT_MFCD\")\n".to_vec()),
@@ -432,13 +455,18 @@ indicators[#indicators + 1] = {"AH64::ccTADS_CAM", LockOn_Options.script_path.."
         assert!((get("SHKVAL").aspect.unwrap() - 1.474).abs() < 0.01);
         assert_eq!(get("EKRAN").status, Status::Candidate);
         assert!(get("HUD").hud && get("HUD").patched_by.as_deref() == Some("Helios"));
+        assert!(get("HUD").hud_view && !get("SHKVAL").hud_view);
+        // no screen geometry, but drawn in the HUD-only view: listed, and still a candidate
+        assert!(get("GUNSIGHT_SIGHT").hud_view && get("GUNSIGHT_SIGHT").status == Status::Candidate);
+        assert_eq!(sc.hud_view(), 2, "a commented-out purpose does not count");
         assert_eq!(get("MFCD_LEFT").status, Status::Exported(vec!["LEFT_MFCD".into()]), "followed through two dofile");
         assert_eq!(get("ABRIS").status, Status::Exported(vec!["ABRIS".into(), "RIGHT_MFCD".into()]), "exported by a sibling file");
         assert_eq!(get("DISPLAYS_EUFD_PLT").status, Status::Candidate, "a sibling folder does not count");
         assert!(m.indicators.iter().all(|i| !i.short.starts_with("CAMERAS")));
-        assert_eq!(sc.candidates(), 2);
+        assert_eq!(sc.candidates(), 3, "the HUD-only sight counts too");
         let rep = report(&sc, "2026-12-09");
         assert!(rep.contains("EKRAN") && rep.contains("CANDIDATE") && rep.contains("EXPORTED as Shkval"));
+        assert!(rep.contains("HUD-only view (Alt+F1)") && rep.contains("Drawn in the HUD-only view (Alt+F1): 2"));
         let _ = fs::remove_dir_all(&d);
         assert_eq!(anon(r"C:\Users\Fabian\Saved Games"), r"C:\Users\<user>\Saved Games");
     }

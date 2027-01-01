@@ -971,6 +971,8 @@ pub struct App {
     upd: Upd,
     /// advanced exports scan: (result, report text, where the report was saved)
     adv: Option<(crate::advanced::Scan, String, Option<PathBuf>)>,
+    /// advanced exports: show only the indicators drawn in the HUD-only view (Alt+F1)
+    adv_hud_only: bool,
     panels: PanelCache,
     bezel_tex: BezelCache,
     bezel_touch: std::sync::Arc<std::sync::Mutex<BezelTouch>>,
@@ -1071,6 +1073,7 @@ impl App {
             key_corner: None,
             upd: Upd::Idle,
             adv: None,
+            adv_hud_only: false,
         };
         app.detect(true);
         match app.cfg.layout.clone() {
@@ -4526,8 +4529,14 @@ impl App {
                 ui.add_space(8.0);
                 let exported = sc.modules.iter().flat_map(|m| &m.indicators).filter(|i| matches!(i.status, Status::Exported(_))).count();
                 ui.label(RichText::new(self.tf("adv_summary", &[&sc.modules.len().to_string(), &sc.candidates().to_string(), &exported.to_string(), &sc.dcs_version])).color(TEXT).strong());
+                let mut only = self.adv_hud_only;
+                ui.checkbox(&mut only, self.tf("adv_hud_only", &[&sc.hud_view().to_string()])).on_hover_text(self.t("adv_hud_view_tip"));
+                self.adv_hud_only = only;
                 ui.add_space(6.0);
                 for m in &sc.modules {
+                    if only && !m.indicators.iter().any(|i| i.hud_view) {
+                        continue;
+                    }
                     let cand = m.indicators.iter().filter(|i| i.status == Status::Candidate && !i.hud).count();
                     let head = match m.device_init_readable {
                         Some(false) => format!("{}  ·  {}", m.name, self.t("adv_locked")),
@@ -4535,7 +4544,7 @@ impl App {
                     };
                     egui::CollapsingHeader::new(RichText::new(head).color(if cand > 0 { TEXT } else { MUTED })).id_salt(("adv", &m.folder)).show(ui, |ui| {
                         egui::Grid::new(("advg", &m.folder)).num_columns(3).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
-                            for i in &m.indicators {
+                            for i in m.indicators.iter().filter(|i| !only || i.hud_view) {
                                 ui.label(RichText::new(&i.short).monospace().color(TEXT));
                                 let (txt, col) = match &i.status {
                                     Status::Exported(n) if n.is_empty() => (self.t("adv_exported").to_string(), ACCENT),
@@ -4547,6 +4556,9 @@ impl App {
                                 };
                                 ui.label(RichText::new(txt).color(col));
                                 let mut extra = vec![];
+                                if i.hud_view {
+                                    extra.push(self.t("adv_hud_view").to_string());
+                                }
                                 if let Some(p) = &i.patched_by {
                                     extra.push(self.tf("adv_patched", &[p]));
                                 }

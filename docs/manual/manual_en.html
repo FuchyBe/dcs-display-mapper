@@ -25,7 +25,7 @@ th, td { border:1px solid #d3dbe1; padding: 3pt 6pt; text-align:left; vertical-a
 .legend span.dot { display:inline-block; width:10pt; height:10pt; border-radius:2px; margin-right:4pt; vertical-align:-1pt; }
 .toc li { margin: 1pt 0; }
 .badge { display:inline-block; background:#ffb020; color:#111; font-weight:700; border-radius:50%; width:13pt; height:13pt; text-align:center; font-size:8.5pt; line-height:13pt; }
-</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">User manual — place the DCS World exported displays on your monitors, and back up your HOTAS bindings</div><div class="ver">Version 0.9.1 · Windows · portable program (a single .exe file)</div></section>
+</style></head><body><section class="cover"><h1>DCS Display Mapper</h1><div class="sub">User manual — place the DCS World exported displays on your monitors, and back up your HOTAS bindings</div><div class="ver">Version 0.9.2 · Windows · portable program (a single .exe file)</div></section>
 <section><h1>Contents</h1><ol class="toc">
 <li>What the app does</li><li>Before you start</li><li>Quick start in 3 steps</li><li>Visible area and role of each monitor</li><li>The window explained</li><li>Mouse and keyboard</li><li>Background behind DCS: black or cockpit panel</li><li>Several aircraft on the same screens</li><li>Apply to DCS: what gets written</li><li>Automatic checks and diagnostic</li><li>Backups and restore</li><li>Export, import, load an existing DCS file</li><li>DCS folders</li><li>HOTAS bindings (Bindings tab)</li><li>Troubleshooting and FAQ</li><li>Support</li><li>Cheat sheet</li></ol>
 <h2>What the app does</h2>
@@ -288,6 +288,7 @@ UIMainView = Viewports.Center</pre></li>
 <p>For now, the <b>Advanced exports</b> tab does <b>step 1: a scan only</b>. It changes nothing.</p>
 <ul><li><b>Scan my DCS install</b> reads, for each installed aircraft, the cockpit displays declared in its files and tells for each one: <b>already exported</b> (with its name), <b>exportable after the change</b>, <b>HUD: not recommended</b>, <b>compiled script: not possible</b> or <b>already changed</b> (by Helios, DCS-ExportScripts…). Aircraft with encrypted files are flagged.</li>
 <li><b>Save the report</b> writes a text file in <code>%APPDATA%\DCS-Display-Mapper\advanced-exports</code> and opens the folder; your Windows user name is hidden in it. <b>Copy the report</b> puts it on the clipboard.</li>
+<li><b>Only what DCS draws in the HUD-only view (Alt+F1)</b>: shows only the displays DCS also draws in the forward view without the cockpit (Left Alt + F1), exported already or not. They are marked <b>HUD-only view (Alt+F1)</b>, in the report too. Those marked "exportable after the change" do not call <code>try_find_assigned_viewport</code> yet: step 2 will be able to export them.</li>
 <li>Send this report on the Discord: it is used to build the change on real installs.</li></ul>
 <h2>Updates</h2>
 <p>By default, DDM never uses the network. <b>Help › Check for updates</b> opens the releases page on GitHub in your browser.</p>
